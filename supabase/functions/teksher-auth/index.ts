@@ -1753,8 +1753,20 @@ Deno.serve(async (req: Request) => {
     const missing = required.filter(([, value]) => !String(value ?? '').trim()).map(([label]) => label)
     if (missing.length > 0) return err(`Заполните: ${missing.join(', ')}`)
     const { data: itemRows, error: itemsError } = await svc.from('transgran_items')
-      .select('id,kiz_raw,kiz_normalized,gtin').eq('shipment_id', shipmentId).order('created_at')
+      .select('id,kiz_raw,kiz_normalized,gtin,validation_level').eq('shipment_id', shipmentId).order('created_at')
     if (itemsError || !itemRows?.length) return err('В трансгране нет КИЗов')
+    if (itemRows.length > 30000) return err('В одном документе Teksher не больше 30 000 КИЗ.')
+    if (itemRows.some((item) => item.validation_level === 'unchecked')) return err('Сначала проверьте все КИЗы.')
+    if (itemRows.some((item) => item.validation_level === 'error')) return err('Отправка закрыта: в документе есть КИЗы с ошибкой.')
+    if (shipment.scheme === 'fbo') {
+      const { data: supply } = await svc.from('fulfillment_supplies').select('wb_supply_id').eq('id', shipment.fulfillment_supply_id).maybeSingle()
+      const wbId = String(supply?.wb_supply_id ?? '').trim()
+      if (!/^\d+$/.test(wbId)) return err('У FBO-поставки ещё нет числового ID WB. Черновик сохранён, отправка закрыта.')
+      if (String(shipment.document_number ?? '').trim() !== wbId) return err('Номер документа должен совпадать с числовым ID поставки WB.')
+    }
+    if (shipment.scheme === 'fbs' && String(shipment.document_number ?? '').trim() !== String(shipment.wb_supply_id ?? '').trim()) {
+      return err('Номер документа должен совпадать с ID поставки FBS.')
+    }
 
     const today = new Date().toISOString().slice(0, 10)
     if (String(shipment.shipment_date) > today) return err('Дата отгрузки не может быть позже даты создания операции трансграна')
