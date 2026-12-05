@@ -152,11 +152,17 @@ function fmtDate(d: string | undefined): string {
   catch { return d }
 }
 
+function fmtTeksherDate(d: string | undefined): string {
+  if (!d) return '—'
+  const date = new Date(d)
+  if (Number.isNaN(date.getTime())) return d
+  return date.toLocaleDateString('ru-RU', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: '2-digit' })
+}
+
 function operationsDayRange(day: string): { from: string; to: string } | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null
-  const [year, month, date] = day.split('-').map(Number)
-  const from = new Date(year, month - 1, date)
-  const to = new Date(year, month - 1, date + 1)
+  const from = new Date(`${day}T00:00:00.000Z`)
+  const to = new Date(from.getTime() + 24 * 60 * 60 * 1000)
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return null
   return { from: from.toISOString(), to: to.toISOString() }
 }
@@ -1688,7 +1694,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                               </td>
                               <td className="px-4 py-3 text-right text-xs text-slate-700">{op.kmsCount ?? op.codesCount ?? '—'}</td>
                               <td className="px-4 py-3 font-mono text-xs text-slate-500">{gtin || '—'}</td>
-                              <td className="px-4 py-3 text-xs text-slate-500">{fmtDate(op.createdAt ?? op.createdDate)}</td>
+                              <td className="px-4 py-3 text-xs text-slate-500">{fmtTeksherDate(op.createdAt ?? op.createdDate)}</td>
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
                                   {activeStore?.id && operationCanPrint(opType) && (
