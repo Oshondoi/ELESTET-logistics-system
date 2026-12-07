@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 import { decryptTeksherSecret, encryptTeksherSecret, isEncryptedTeksherSecret } from '../_shared/teksherCrypto.ts'
+import { routedFetch as fetch } from '../_shared/teksherRoute.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!

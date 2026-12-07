@@ -1,0 +1,12 @@
+[Unit]
+Description=ELESTET Teksher courier
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/elestet-courier.env
+ExecStart=/usr/bin/python3 /opt/elestet-courier/forward.py
+Restart=on-failure
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

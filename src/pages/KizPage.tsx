@@ -352,6 +352,20 @@ function SearchableSelect({ value, options, placeholder = '— Выберите 
 
 // ── Основной компонент ────────────────────────────────────────────────────────
 
+const TEKSHER_ROUTE_KEY = 'elestet-teksher-route'
+
+function savedTeksherRoute(): 'direct' | 'courier' {
+  try {
+    return localStorage.getItem(TEKSHER_ROUTE_KEY) === 'courier' ? 'courier' : 'direct'
+  } catch {
+    return 'direct'
+  }
+}
+
+function rememberTeksherRoute(mode: 'direct' | 'courier') {
+  try { localStorage.setItem(TEKSHER_ROUTE_KEY, mode) } catch { /* выбор остаётся на экране */ }
+}
+
 export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = false, canManageLinks = false, canDisconnectTeksher = false }: KizPageProps) => {
   const sortedStores = [...stores].sort((a, b) => {
     const aConn = a.teksher_login ? 0 : 1
@@ -381,6 +395,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
 
   // ТН ВЭД sync
   const [tnvedSyncing, setTnvedSyncing] = useState(false)
+  const [teksherRoute, setTeksherRoute] = useState<'direct' | 'courier'>(savedTeksherRoute)
 
   // Products
   const [products, setProducts] = useState<TeksherProduct[]>([])
@@ -791,6 +806,25 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     }
   }
 
+  useEffect(() => {
+    if (!supabase) return
+    void (supabase as unknown as { rpc: (fn: string) => Promise<{ data: unknown }> }).rpc('teksher_route_mode').then(({ data }) => {
+      if (data === 'courier' || data === 'direct') {
+        rememberTeksherRoute(data)
+        setTeksherRoute(data)
+      }
+    })
+  }, [])
+
+  const chooseTeksherRoute = async (next: 'direct' | 'courier') => {
+    if (next === teksherRoute) return
+    setTeksherRoute(next)
+    rememberTeksherRoute(next)
+    if (!supabase) return
+    const { error } = await (supabase as unknown as { rpc: (fn: string, args: { p_mode: string }) => Promise<{ error: { message: string } | null }> }).rpc('set_teksher_route_mode', { p_mode: next })
+    if (!error) showAction('ok', next === 'courier' ? 'Teksher: через курьер' : 'Teksher: напрямую')
+  }
+
   // ── Обновить базу ТН ВЭД ─────────────────────────────────────────────────
   const handleTnvedSync = async () => {
     setTnvedSyncing(true)
@@ -1087,6 +1121,22 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
         )}
 
         <div className="ml-auto flex items-center gap-2">
+          <div className="flex items-center gap-2" title="Как запросы ходят в Teksher. Одинаково для всех магазинов.">
+            <button
+              type="button"
+              onClick={() => void chooseTeksherRoute('direct')}
+              className={teksherRoute === 'direct' ? 'elestet-btn elestet-btn-primary' : 'elestet-btn is-quiet'}
+            >
+              Напрямую
+            </button>
+            <button
+              type="button"
+              onClick={() => void chooseTeksherRoute('courier')}
+              className={teksherRoute === 'courier' ? 'elestet-btn elestet-btn-primary' : 'elestet-btn is-quiet'}
+            >
+              Через курьер
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => void handleTnvedSync()}
