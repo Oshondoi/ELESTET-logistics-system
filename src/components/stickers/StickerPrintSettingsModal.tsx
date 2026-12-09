@@ -303,9 +303,9 @@ export function StickerPrintSettingsModal({ open, title, groups: initialGroups, 
 
         {sheets.length > 0 && (
           <div className="border-t border-slate-100 px-6 py-4">
-            <p className="text-sm font-semibold text-slate-900">Какой лист печатать?</p>
+            <p className="text-sm font-semibold text-slate-900">Шаблоны для печати</p>
             <div className="mt-2 flex flex-col gap-1">
-              <button type="button" onClick={() => setSheetId(null)} className={`rounded-xl px-3 py-2 text-left text-sm ${sheetId === null ? 'bg-blue-50 font-medium text-blue-700' : 'hover:bg-slate-50'}`}>Наш лист</button>
+              <button type="button" onClick={() => setSheetId(null)} className={`rounded-xl px-3 py-2 text-left text-sm ${sheetId === null ? 'bg-blue-50 font-medium text-blue-700' : 'hover:bg-slate-50'}`}>Системный</button>
               {sheets.map((sheet) => (
                 <button key={sheet.id} type="button" onClick={() => setSheetId(sheet.id)} className={`rounded-xl px-3 py-2 text-left text-sm ${sheetId === sheet.id ? 'bg-blue-50 font-medium text-blue-700' : 'hover:bg-slate-50'}`}>{sheet.name}</button>
               ))}

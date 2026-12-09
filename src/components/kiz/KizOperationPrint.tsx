@@ -191,9 +191,9 @@ export function KizOperationPrint({
       {choice && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-xl">
-            <p className="text-sm font-semibold text-slate-900">Какой лист печатать?</p>
+            <p className="text-sm font-semibold text-slate-900">Шаблоны для печати</p>
             <div className="mt-3 flex flex-col gap-1">
-              <button type="button" onClick={() => void choose(null)} className="rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-50">Наш лист</button>
+              <button type="button" onClick={() => void choose(null)} className="rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-50">Системный</button>
               {choice.options.map((template) => (
                 <button key={template.id} type="button" onClick={() => void choose(template)} className="rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-50">{template.name}</button>
               ))}

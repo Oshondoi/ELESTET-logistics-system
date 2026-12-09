@@ -36,7 +36,7 @@ function GtinField({
   saved: string | null
   draft: string | null | undefined
   disabled: boolean
-  choices: Array<{ gtin: string; name: string | null; full_name: string | null }>
+  choices: Array<{ gtin: string; name: string | null; full_name: string | null; linked: boolean }>
   onOpen: () => void
   onQuery: (value: string) => void
   onPick: (gtin: string) => void
@@ -56,7 +56,9 @@ function GtinField({
       const above = rect.top - 12
       const upward = below < 180 && above > below
       const maxHeight = Math.max(120, Math.min(240, upward ? above : below))
-      setPlace({ left: rect.left, top: upward ? rect.top - maxHeight - 4 : rect.bottom + 4, width: rect.width, maxHeight })
+      const width = Math.min(460, window.innerWidth - 24)
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - 12 - width))
+      setPlace({ left, top: upward ? rect.top - maxHeight - 4 : rect.bottom + 4, width, maxHeight })
     }
     update()
     window.addEventListener('resize', update)
@@ -128,10 +130,10 @@ function GtinField({
                 onPick(card.gtin)
                 inputRef.current?.blur()
               }}
-              className="flex w-full flex-col border-b border-slate-100 px-3 py-2 text-left last:border-0 hover:bg-slate-50"
+              className={`flex w-full flex-col border-b px-3 py-2 text-left last:border-0 ${card.linked ? 'border-emerald-100 bg-emerald-50 hover:bg-emerald-100' : 'border-rose-100 bg-rose-50 hover:bg-rose-100'}`}
             >
-              <span className="truncate text-sm text-slate-800">{card.full_name || card.name || 'Без названия'}</span>
-              <span className="font-mono text-xs text-slate-400">{card.gtin}</span>
+              <span className={`truncate text-sm ${card.linked ? 'text-emerald-800' : 'text-rose-700'}`}>{card.full_name || card.name || 'Без названия'}</span>
+              <span className={`font-mono text-xs ${card.linked ? 'text-emerald-700' : 'text-rose-600'}`}>{card.gtin}</span>
             </button>
           ))}
         </div>,
@@ -212,15 +214,26 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
   const gtinNow = (barcode: string) => (Object.prototype.hasOwnProperty.call(pending, barcode) ? pending[barcode] : linkByBarcode.get(barcode) ?? null)
   const productLinked = (product: KizWbProduct) => kizSizeRows(product).some((row) => Boolean(gtinNow(row.barcode)))
   const cardByGtin = useMemo(() => new Map(gtins.map((card) => [card.gtin, card])), [gtins])
+  const linkedGtins = useMemo(() => {
+    const byBarcode = new Map(links.map((link) => [link.wb_barcode, link.gtin]))
+    for (const [barcode, gtin] of Object.entries(pending)) {
+      if (gtin) byBarcode.set(barcode, gtin)
+      else byBarcode.delete(barcode)
+    }
+    return new Set(byBarcode.values())
+  }, [links, pending])
   const found = products.filter((product) => !selectedIds.includes(product.id) && kizProductMatches(product, query, kizProductSearchExtras(product, linkByBarcode, cardByGtin))).slice(0, 40)
   const selected = selectedIds
     .map((id) => products.find((product) => product.id === id))
     .filter((product): product is KizWbProduct => Boolean(product))
-  const gtinChoices = gtins.filter((card) => {
-    const needle = gtinQuery.trim().toLowerCase()
-    if (!needle) return true
-    return [card.gtin, card.name, card.full_name].some((value) => (value ?? '').toLowerCase().includes(needle))
-  })
+  const gtinChoices = gtins
+    .filter((card) => {
+      const needle = gtinQuery.trim().toLowerCase()
+      if (!needle) return true
+      return [card.gtin, card.name, card.full_name].some((value) => (value ?? '').toLowerCase().includes(needle))
+    })
+    .map((card) => ({ ...card, linked: linkedGtins.has(card.gtin) }))
+    .sort((left, right) => Number(left.linked) - Number(right.linked))
 
   const visibleBarcodes = new Set(selected.flatMap((product) => kizSizeRows(product).map((row) => row.barcode)))
   const changed = Object.entries(pending).filter(([barcode, gtin]) => visibleBarcodes.has(barcode) && (linkByBarcode.get(barcode) ?? null) !== gtin)

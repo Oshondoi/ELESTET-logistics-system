@@ -1,5 +1,13 @@
 # Tech Context
 
+## Teksher courier — 09.12.2026
+
+- Вызовы `https://label.teksher.kg` из `teksher-auth` и `tnved-sync` идут через `supabase/functions/_shared/teksherRoute.ts`. Режим читается из `public.teksher_route` (`direct` или `courier`), кэш 3 секунды. Патч `supabase/patch_teksher_route.sql` применён в production.
+- При `courier` функция шлёт `POST {TEKSHER_COURIER_URL}/forward` с заголовком `x-courier-secret`. Адрес и секрет лежат только в секретах Supabase. В репозитории и в Memory Bank их нет.
+- Приёмник — `courier/forward.py` на VDS hosting.kg в Бишкеке, `195.38.164.247`. Слушает `127.0.0.1:8787`, наружу его отдаёт nginx. Редирект Teksher не превращается в страницу входа: обработчик `NoRedirect`.
+- Переключатель на странице КИЗов один на все магазины. Код — коммит `c6a0793`. Пока в базе `direct`, курьер простаивает.
+- Разворот `teksher-auth` в тот же день опубликовал проверки `transgran_submit`, которые уже были в файле. Живую отправку не проверяли.
+
 ## Request invite and fulfillment v42 — 30.09.2026
 
 - `patch_request_completion_v42.sql` is applied after a UTF-8 reapplication of v41 (repairing previously corrupted Russian function messages). Both rollback SQL regressions passed after deployment. v42 adds immutable step-result versions, gated declared propagation, confirmed-data acceptance, same-R/P reassignment, recipient deduplication, correction leases and atomic legacy step advance.
@@ -57,7 +65,7 @@
 - Настройка сканера общая для FBS и fulfillment, но идентифицируется по конкретному устройству/профилю; публичное имя режима — `Режим ELESTET`.
 - `src/components/kiz/TransgranPanel.tsx` и `supabase/patch_transgran_workflow.sql` — раздельные FBO/FBS-источники, snapshot КИЗ, диагностика, Teksher lifecycle, immutable events и отдельные поля/статусы СПОТ.
 - `supabase/functions/teksher-auth/index.ts` выполняет серверные `transgran_diagnose`, `transgran_submit`, `transgran_sync`, `transgran_cancel`; `supabase/patch_teksher_emission_product_groups.sql` сохраняет точную товарную группу операции эмиссии, не позволяя поздней утилизации молча перейти на `lp`.
-- Эти изменения находятся в `origin/main`. В рамках аудита Memory Bank 24.09.2026 отдельно не перепроверялись фактические версии production SQL и Edge Function; при следующем изменении трансграна их нужно сверить с deployed backend, а не считать статус только по Git.
+- Эти изменения находятся в `origin/main`. Аудит 24.09.2026 сверял репозиторий и не читал production SQL и Edge Function. Патч `supabase/patch_transgran_ready_rules.sql` 05.12.2026 применён и прочитан из production. 09.12.2026 `teksher-auth` развёрнута вместе с курьером. Канон правил — верхний раздел `memory-bank/activeContext.md`.
 
 ## Current feature files — 24.08.2026
 - `src/pages/FbsOrdersPage.tsx` — FBS cache UI, поставки/заказы, синк, перенос, печать, лист подбора, товарное обогащение.
