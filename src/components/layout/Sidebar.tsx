@@ -5,7 +5,7 @@ import { BrandLogo } from '../accounts/BrandContext'
 import type { Account, RolePermissions } from '../../types'
 
 interface SidebarProps {
-  activePage: 'home' | 'fulfillment' | 'shipments' | 'calendar' | 'wms' | 'fbs' | 'stores' | 'directories' | 'products' | 'reviews' | 'invoices' | 'roles' | 'stickers' | 'admin' | 'glossary' | 'diary' | 'finance_report' | 'promotion' | 'tz_prompts' | 'subscription' | 'payment_result' | 'tests'
+  activePage: 'home' | 'fulfillment' | 'shipments' | 'calendar' | 'wms' | 'fbs' | 'stores' | 'directories' | 'products' | 'reviews' | 'invoices' | 'roles' | 'stickers' | 'admin' | 'glossary' | 'diary' | 'finance_report' | 'promotion' | 'tz_prompts' | 'subscription' | 'payment_result' | 'tests' | 'propertie'
   onSelectPage: (page: 'home' | 'fulfillment' | 'shipments' | 'calendar' | 'wms' | 'fbs' | 'stores' | 'directories' | 'products' | 'reviews' | 'invoices' | 'roles' | 'stickers' | 'admin' | 'glossary' | 'diary' | 'finance_report' | 'promotion' | 'tz_prompts' | 'subscription') => void
   onOpenAddCompany: () => void
   onSignOut: () => void
