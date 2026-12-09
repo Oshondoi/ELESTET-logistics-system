@@ -9,7 +9,7 @@ import { KizLinkCard } from '../components/kiz/KizLinkCard'
 import { KizOperationPrint } from '../components/kiz/KizOperationPrint'
 import { operationCanPrint, teksherStatusClass, teksherStatusLabel, teksherTypeLabel } from '../lib/teksherLabels'
 import { parsePrintFileBytes } from '../lib/kizPrintFile'
-import { fetchCachedCodes, fetchCachedOperations, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
+import { fetchCachedCodes, fetchCachedOperations, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
 import { fetchFilteredCatalogGtins, fetchGtinLinkFaces, fetchTeksherCatalog, refreshGtinCardsInBatches, syncStoreTeksherCatalog } from '../services/kizLinkService'
 import { KizSelectiveRefreshModal } from '../components/kiz/KizSelectiveRefreshModal'
 import { PhotoThumb } from '../components/ui/PhotoThumb'
@@ -25,7 +25,6 @@ interface TeksherStats {
   connected: true
   participantName: string
   participantId: string
-  balance: number       // балл-коды
   balanceMoney: number  // деньги
   course?: number       // курс: 1 сом = course КИЗ-кодов
   productGroup?: string // productGroupAlias (lp, etc)
@@ -157,6 +156,17 @@ function fmtTeksherDate(d: string | undefined): string {
   const date = new Date(d)
   if (Number.isNaN(date.getTime())) return d
   return date.toLocaleDateString('ru-RU', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: '2-digit' })
+}
+
+function operationFace(faces: Record<string, string | null>, gtin: string): string | null | undefined {
+  if (!gtin) return undefined
+  if (Object.prototype.hasOwnProperty.call(faces, gtin)) return faces[gtin]
+  const padded = gtin.replace(/\D/g, '').padStart(14, '0')
+  if (Object.prototype.hasOwnProperty.call(faces, padded)) return faces[padded]
+  for (const [key, url] of Object.entries(faces)) {
+    if (key.replace(/\D/g, '').padStart(14, '0') === padded) return url
+  }
+  return undefined
 }
 
 function operationsDayRange(day: string): { from: string; to: string } | null {
@@ -433,6 +443,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const [applyConfirmOpen, setApplyConfirmOpen] = useState(false)
   const applyConfirmRef = useRef<((agreed: boolean) => void) | null>(null)
   const [printOperationIds, setPrintOperationIds] = useState<Set<string>>(new Set())
+  const [printGtins, setPrintGtins] = useState<Record<string, string[]>>({})
   const printFileRef = useRef<HTMLInputElement>(null)
   const [listSyncNote, setListSyncNote] = useState('')
   const [syncPageSize, setSyncPageSize] = useState<TeksherPageSize>(20)
@@ -562,6 +573,8 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     setProducts([])
     setCodes([])
     setOperations([])
+    setPrintOperationIds(new Set())
+    setPrintGtins({})
     setParticipantInfo(null)
     void loadStats(activeStore.id)
   }, [activeStore?.id, loadStats])
@@ -645,6 +658,11 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     const linked = await linkPrintCodesOnPage(storeId, operationIds)
     const ids = new Set(linked.operationIds)
     setPrintOperationIds(ids)
+    try {
+      setPrintGtins(await printGtinsOnPage(storeId, operationIds))
+    } catch {
+      // файл уже сохранён, номер дочитается при следующей загрузке страницы
+    }
     return { saved: coverage.saved, operationIds: [...ids], gateway: linked.gateway }
   }, [])
 
@@ -658,6 +676,13 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
       })
       .catch(() => {
         if (!cancel) setPrintOperationIds(new Set())
+      })
+    void printGtinsOnPage(activeStore.id, operationIds)
+      .then((gtins) => {
+        if (!cancel) setPrintGtins(gtins)
+      })
+      .catch(() => {
+        if (!cancel) setPrintGtins({})
       })
     return () => { cancel = true }
   }, [tab, activeStore?.id, operations])
@@ -1267,13 +1292,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
             {isConnected && (
               <>
                 {/* Баланс */}
-                <div className="grid w-full grid-cols-2 gap-3 lg:grid-cols-5">
-                  <div className="flex h-full flex-col rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
-                    <div className="text-2xl">🎫</div>
-                    <p className="mt-2 text-sm font-semibold text-slate-800">Баланс кодов</p>
-                    <p className="mt-1 text-xl font-bold text-slate-800">{stats.balance.toLocaleString('ru-RU')}</p>
-                    <p className="text-xs text-slate-500">КИЗ-единиц</p>
-                  </div>
+                <div className="grid w-full grid-cols-2 gap-3 lg:grid-cols-4">
                   <div className="flex h-full flex-col rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
                     <div className="text-2xl">💰</div>
                     <p className="mt-2 text-sm font-semibold text-slate-800">Денежный баланс</p>
@@ -1722,12 +1741,14 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                           const opType = op.operationType ?? op.type
                           const hasPrintCode = printOperationIds.has(opId)
                           const nestedGtin = typeof op.product?.gtin === 'string' ? op.product.gtin : ''
-                          const gtin = (op.gtin || nestedGtin).trim()
-                          const linked = Boolean(gtin) && Object.prototype.hasOwnProperty.call(linkFaces, gtin)
+                          const storedGtin = (op.gtin || nestedGtin).trim()
+                          const gtins = storedGtin ? [storedGtin] : (printGtins[opId] ?? [])
+                          const gtin = gtins[0] ?? ''
+                          const face = gtins.map((value) => operationFace(linkFaces, value)).find((url) => url !== undefined)
                           return (
                             <tr key={opId} className={hasPrintCode ? 'bg-emerald-50 transition-colors hover:bg-emerald-100' : 'transition-colors hover:bg-slate-50/50'}>
                               <td className="px-4 py-3 text-xs text-slate-400">{operationsOffset + idx + 1}</td>
-                              <td className="px-4 py-2"><PhotoThumb url={linked ? linkFaces[gtin] : null} /></td>
+                              <td className="px-4 py-2"><PhotoThumb url={face ?? null} /></td>
                               <td className="px-4 py-3" title={opId}>
                                 <div className="flex items-center gap-2">
                                   <span className="max-w-[120px] truncate font-mono text-xs text-slate-600">{opId.slice(0, 14)}…</span>
@@ -1743,7 +1764,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                                 </span>
                               </td>
                               <td className="px-4 py-3 text-right text-xs text-slate-700">{op.kmsCount ?? op.codesCount ?? '—'}</td>
-                              <td className="px-4 py-3 font-mono text-xs text-slate-500">{gtin || '—'}</td>
+                              <td className="px-4 py-3 font-mono text-xs text-slate-500">{gtins.length === 0 ? '—' : gtins.map((value) => <span key={value} className="block">{value}</span>)}</td>
                               <td className="px-4 py-3 text-xs text-slate-500">{fmtTeksherDate(op.createdAt ?? op.createdDate)}</td>
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
@@ -1753,7 +1774,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                                         accountId={activeStore.account_id}
                                         storeId={activeStore.id}
                                         operationId={String(opId)}
-                                        gtin={op.gtin}
+                                        gtin={gtin}
                                         expectedCount={op.kmsCount ?? op.codesCount ?? 0}
                                         product={op.product}
                                         enabled={hasPrintCode}

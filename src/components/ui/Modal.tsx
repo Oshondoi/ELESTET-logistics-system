@@ -13,17 +13,23 @@ interface ModalProps {
   headerContent?: ReactNode
   tall?: boolean
   fill?: boolean
+  frame?: 70
 }
 
-export const Modal = ({ open, title, description, children, footer, onClose, className, headerContent, tall = false, fill = false }: ModalProps) => {
+export const Modal = ({ open, title, description, children, footer, onClose, className, headerContent, tall = false, fill = false, frame }: ModalProps) => {
   if (!open) return null
+  const sized = tall || frame === 70
 
   return (
-    <div className={cn('fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/40', !tall && 'p-3 sm:p-4')}>
+    <div className={cn('fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/40', !sized && 'p-3 sm:p-4')}>
       <div className="absolute inset-0" onClick={onClose} />
       <Card className={cn(
         'relative z-10 flex min-w-0 flex-col overflow-hidden p-0',
-        tall ? 'h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw]' : 'w-full max-w-3xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-2rem)]',
+        frame === 70
+          ? 'h-[70vh] w-[70vw] max-h-[70vh] max-w-[70vw]'
+          : tall
+            ? 'h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw]'
+            : 'w-full max-w-3xl max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-2rem)]',
         className,
       )}>
         <div className="shrink-0 border-b border-slate-200">

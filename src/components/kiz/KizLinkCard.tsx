@@ -51,19 +51,50 @@ function GtinField({
     if (!open) return
     const update = () => {
       const rect = anchorRef.current?.getBoundingClientRect()
-      if (!rect) return
-      const below = window.innerHeight - rect.bottom - 12
-      const above = rect.top - 12
+      const list = listRef.current
+      if (!rect || !list) return
+      const margin = 12
+      const below = window.innerHeight - rect.bottom - margin
+      const above = rect.top - margin
       const upward = below < 180 && above > below
       const maxHeight = Math.max(120, Math.min(240, upward ? above : below))
-      const width = Math.min(460, window.innerWidth - 24)
-      const left = Math.max(12, Math.min(rect.left, window.innerWidth - 12 - width))
-      setPlace({ left, top: upward ? rect.top - maxHeight - 4 : rect.bottom + 4, width, maxHeight })
+      const savedWidth = list.style.width
+      list.style.width = 'max-content'
+      const nodes = list.querySelectorAll<HTMLElement>('button, p')
+      let content = 0
+      nodes.forEach((node) => {
+        const previous = node.style.width
+        node.style.width = 'max-content'
+        content = Math.max(content, node.scrollWidth)
+        node.style.width = previous
+      })
+      list.style.width = savedWidth
+      const borderX = parseFloat(getComputedStyle(list).borderLeftWidth) + parseFloat(getComputedStyle(list).borderRightWidth)
+      let width = Math.min(Math.ceil(content + borderX), window.innerWidth - margin * 2)
+      list.style.width = `${width}px`
+      list.style.maxHeight = `${maxHeight}px`
+      const scrollbar = list.offsetWidth - list.clientWidth - borderX
+      if (scrollbar > 1) {
+        width = Math.min(Math.ceil(width + scrollbar), window.innerWidth - margin * 2)
+        list.style.width = `${width}px`
+      }
+      let left = rect.left
+      if (left + width > window.innerWidth - margin) left = rect.right - width
+      if (left < margin) left = margin
+      if (left + width > window.innerWidth - margin) left = Math.max(margin, window.innerWidth - margin - width)
+      const top = upward ? rect.top - maxHeight - 4 : rect.bottom + 4
+      list.style.left = `${left}px`
+      list.style.top = `${top}px`
+      setPlace((prev) => (
+        prev && prev.left === left && prev.top === top && prev.width === width && prev.maxHeight === maxHeight
+          ? prev
+          : { left, top, width, maxHeight }
+      ))
     }
     update()
     window.addEventListener('resize', update)
     return () => window.removeEventListener('resize', update)
-  }, [open])
+  }, [open, choices])
 
   useEffect(() => {
     if (!open) return
@@ -118,8 +149,18 @@ function GtinField({
           Снять
         </button>
       )}
-      {open && place && createPortal(
-        <div ref={listRef} className="fixed z-[80] overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white shadow-xl" style={{ left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight }}>
+      {open && createPortal(
+        <div
+          ref={listRef}
+          className="fixed z-[80] overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white shadow-xl"
+          style={{
+            left: place?.left ?? 0,
+            top: place?.top ?? 0,
+            width: place?.width,
+            maxHeight: place?.maxHeight,
+            visibility: place ? 'visible' : 'hidden',
+          }}
+        >
           {choices.length === 0 && <p className="px-3 py-2 text-xs text-slate-400">GTIN не найден</p>}
           {choices.map((card) => (
             <button
@@ -332,6 +373,7 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Артикул</label>
               <input
                 value={query}
+                onMouseDown={() => setListOpen(true)}
                 onFocus={() => setListOpen(true)}
                 onChange={(event) => { setQuery(event.target.value); setListOpen(true) }}
                 placeholder="Название, артикул, баркод или GTIN"
@@ -350,7 +392,7 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
                       onClick={() => {
                         setSelectedIds((current) => [...current, product.id])
                         setQuery('')
-                        setListOpen(false)
+                        setListOpen(true)
                       }}
                       className={`flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left last:border-0 ${linked ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
                     >

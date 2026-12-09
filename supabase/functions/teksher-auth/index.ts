@@ -705,17 +705,7 @@ Deno.serve(async (req: Request) => {
   if (action === 'stats') {
     const { data: store } = await svc.from('stores').select('teksher_participant_id, teksher_participant_name').eq('id', store_id).single()
 
-    const [pgR, billR] = await Promise.all([
-      fetch(`${BASE}/product_groups/balance`, { headers: { Authorization: `Bearer ${token}` } }),
-      fetch(`${BASE}/participants/billing/balance`, { headers: { Authorization: `Bearer ${token}` } }),
-    ])
-    let balance = 0
-    if (pgR.ok) {
-      const pg = await pgR.json() as Record<string, unknown>
-      const contracts = (pg?.contracts as Record<string, unknown>[]) ?? []
-      const combined = contracts.find((c) => String(c.name ?? '').includes('Объедин'))
-      balance = combined ? Number(combined.balance) : contracts.reduce((s, c) => s + Number(c.balance ?? 0), 0)
-    }
+    const billR = await fetch(`${BASE}/participants/billing/balance`, { headers: { Authorization: `Bearer ${token}` } })
     let balanceMoney = 0
     let course = 0
     let productGroup = 'lp'
@@ -727,7 +717,7 @@ Deno.serve(async (req: Request) => {
       course = Number(firstEntry.course ?? 0)
       productGroup = String(firstEntry.productGroup ?? '')
     }
-    return ok({ connected: true, participantName: (store as Record<string, unknown>)?.teksher_participant_name ?? '', participantId: (store as Record<string, unknown>)?.teksher_participant_id ?? '', balance, balanceMoney, course, productGroup })
+    return ok({ connected: true, participantName: (store as Record<string, unknown>)?.teksher_participant_name ?? '', participantId: (store as Record<string, unknown>)?.teksher_participant_id ?? '', balanceMoney, course, productGroup })
   }
 
   // ── action: products ────────────────────────────────────────────────────────

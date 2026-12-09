@@ -61,6 +61,7 @@ import type {
 } from "./pages/AdminPage";
 import { GlossaryPage } from "./pages/GlossaryPage";
 import { DiaryPage } from "./pages/DiaryPage";
+import { PropertiePage } from "./pages/PropertiePage";
 import { TzPromptsPage } from "./pages/TzPromptsPage";
 import { WmsPage } from "./pages/WmsPage";
 import { FbsOrdersPage } from "./pages/FbsOrdersPage";
@@ -133,7 +134,10 @@ type PageKey =
   | "promotion"
   | "subscription"
   | "payment_result"
-  | "tz_prompts";
+  | "tz_prompts"
+  | "propertie";
+
+const SERVICE_OWNER_EMAIL = "sydykovsam@gmail.com";
 
 const PAGE_ROUTES: Record<PageKey, string> = {
   home: "/",
@@ -157,6 +161,7 @@ const PAGE_ROUTES: Record<PageKey, string> = {
   subscription: "/subscription",
   payment_result: "/payment/result",
   tz_prompts: "/tz-prompts",
+  propertie: "/propertie",
 };
 
 const ROUTE_PAGES: Record<string, PageKey> = Object.fromEntries(
@@ -380,6 +385,7 @@ const pageTitles: Record<PageKey, string> = {
   subscription: "Подписка",
   payment_result: "Результат оплаты",
   tz_prompts: "Промпты ТЗ",
+  propertie: "Свойства",
 };
 
 function App() {
@@ -423,6 +429,7 @@ function App() {
     // Приоритет: URL > localStorage > 'home'
     const fromUrl = ROUTE_PAGES[location.pathname];
     if (fromUrl) return fromUrl;
+    if (location.pathname.startsWith("/propertie")) return "propertie";
     if (location.pathname.startsWith("/fulfillment/")) return "fulfillment";
     if (location.pathname.startsWith("/invoices/")) return "invoices";
     const storedPage = window.localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
@@ -756,6 +763,7 @@ function App() {
     subscription: null,
     payment_result: null,
     tz_prompts: null,
+    propertie: null,
   };
 
   // Если текущая страница недоступна по правам — показываем home.
@@ -773,6 +781,11 @@ function App() {
     )
       return "home";
     if (activePage === "tz_prompts" && !isSuperAdmin) return "home";
+    if (
+      activePage === "propertie" &&
+      session?.user?.email?.toLowerCase() !== SERVICE_OWNER_EMAIL
+    )
+      return "home";
     const key = pagePermKey[activePage];
     if (key !== null && !permissions[key]) return "home";
     return activePage;
@@ -784,6 +797,7 @@ function App() {
     "finance_report",
     "promotion",
     "tz_prompts",
+    "propertie",
   ].includes(effectivePage);
 
   useEffect(() => {
@@ -848,6 +862,8 @@ function App() {
     // Не сбрасываем URL счёта если уже на /invoices/*
     if (activePage === "invoices" && location.pathname.startsWith("/invoices/"))
       return;
+    if (activePage === "propertie" && location.pathname.startsWith("/propertie"))
+      return;
     if (location.pathname !== route) {
       navigate(route, { replace: false });
     }
@@ -858,6 +874,12 @@ function App() {
     const pageFromUrl = ROUTE_PAGES[location.pathname];
     if (pageFromUrl && pageFromUrl !== activePage) {
       setActivePage(pageFromUrl);
+    } else if (
+      !pageFromUrl &&
+      location.pathname.startsWith("/propertie") &&
+      activePage !== "propertie"
+    ) {
+      setActivePage("propertie");
     } else if (
       !pageFromUrl &&
       location.pathname.startsWith("/fulfillment/") &&
@@ -1349,7 +1371,7 @@ function App() {
         )}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <Topbar
+          {effectivePage !== "propertie" && <Topbar
             title={pageTitles[effectivePage]}
             onMenuClick={
               hasSidebar ? () => setMobileSidebarOpen(true) : undefined
@@ -1401,16 +1423,22 @@ function App() {
                 "finance_report",
                 "promotion",
                 "tz_prompts",
+                "propertie",
               ].includes(effectivePage)
                 ? () => setActivePage("home")
                 : undefined
             }
+            onPropertieClick={
+              session?.user?.email?.toLowerCase() === SERVICE_OWNER_EMAIL
+                ? () => setActivePage("propertie")
+                : undefined
+            }
             onProfileClick={() => setProfileModalOpen(true)}
             onSignOut={() => void signOut()}
-          />
+          />}
 
           {/* ── Billing баннер — только для owner компании ── */}
-          {isBillingResolved &&
+          {effectivePage !== "propertie" && isBillingResolved &&
             activeAccount &&
             activeAccount.my_role === "owner" &&
             (() => {
@@ -1489,7 +1517,7 @@ function App() {
               );
             })()}
 
-          <div className={effectivePage === "calendar" ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 lg:p-4" : effectivePage === "stickers" ? "flex min-h-0 flex-1 flex-col overflow-y-scroll" : "flex-1 overflow-y-scroll p-2 sm:p-3 lg:p-4"}>
+          <div className={effectivePage === "propertie" ? "flex min-h-0 flex-1 flex-col bg-white" : effectivePage === "calendar" ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 lg:p-4" : effectivePage === "stickers" ? "flex min-h-0 flex-1 flex-col overflow-y-scroll" : "flex-1 overflow-y-scroll p-2 sm:p-3 lg:p-4"}>
             {!isLoading && !error ? (
               effectivePage === "home" ? (
                 <HomePage
@@ -1812,6 +1840,29 @@ function App() {
                 />
               ) : effectivePage === "promotion" ? (
                 <PromotionPage stores={stores} />
+              ) : effectivePage === "propertie" ? (
+                <PropertiePage
+                  userName={profileUserName}
+                  userEmail={session?.user?.email ?? ""}
+                  activeAccountId={activeAccount?.id}
+                  unreadCount={unreadNotifCount}
+                  showOwnerTools={isSupport}
+                  showPromptTools={isSuperAdmin}
+                  onProfileClick={() => setProfileModalOpen(true)}
+                  onSignOut={() => void signOut()}
+                  onHomeClick={() => setActivePage("home")}
+                  onAdminClick={() => setActivePage("admin")}
+                  onGlossaryClick={() => setActivePage("glossary")}
+                  onDiaryClick={isAdmin ? () => setActivePage("diary") : undefined}
+                  onFinanceReportClick={isAdmin ? () => setActivePage("finance_report") : undefined}
+                  onPromotionClick={isAdmin ? () => setActivePage("promotion") : undefined}
+                  onTzPromptsClick={isSuperAdmin ? () => setActivePage("tz_prompts") : undefined}
+                  onPropertieClick={
+                    session?.user?.email?.toLowerCase() === SERVICE_OWNER_EMAIL
+                      ? () => setActivePage("propertie")
+                      : undefined
+                  }
+                />
               ) : effectivePage === "subscription" ? (
                 <SubscriptionPage
                   activeAccount={activeAccount}

@@ -232,6 +232,33 @@ export async function printOperationIdsOnPage(storeId: string, operationIds: str
   return [...new Set(((data ?? []) as Array<{ operation_id?: string | null }>).map((row) => String(row.operation_id ?? '')).filter(Boolean))]
 }
 
+export async function printGtinsOnPage(storeId: string, operationIds: string[]): Promise<Record<string, string[]>> {
+  const ids = [...new Set(operationIds.map((id) => id.trim()).filter(Boolean))]
+  if (ids.length === 0) return {}
+  const client = db()
+  const found = new Map<string, string[]>()
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await client.from('kiz_print_codes')
+      .select('operation_id, gtin')
+      .eq('store_id', storeId)
+      .in('operation_id', ids)
+      .order('operation_id')
+      .order('gtin')
+      .range(from, from + 999)
+    if (error) throw new Error('Не удалось прочитать GTIN операций.')
+    for (const row of (data ?? []) as Array<{ operation_id?: string | null; gtin?: string | null }>) {
+      const operationId = String(row.operation_id ?? '')
+      const gtin = String(row.gtin ?? '').replace(/\D/g, '')
+      if (!operationId || !gtin) continue
+      const list = found.get(operationId) ?? []
+      if (!list.includes(gtin)) list.push(gtin)
+      found.set(operationId, list)
+    }
+    if (!data || data.length < 1000) break
+  }
+  return Object.fromEntries(found)
+}
+
 function printKey(gtin: string, serial: string): string {
   return `${gtin}:${serial}`
 }

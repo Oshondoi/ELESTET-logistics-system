@@ -24,11 +24,12 @@ interface TopbarProps {
   onPromotionClick?: () => void
   onHomeClick?: () => void
   onProfileClick: () => void
+  onPropertieClick?: () => void
   onSignOut: () => void
   onMenuClick?: () => void
 }
 
-export const Topbar = ({ title, pageTabs, userName, userEmail, isAdmin, activeAccountId, unreadCount, onNotificationClick: _onNotificationClick, onAdminClick, onTestsClick, onGlossaryClick, onDiaryClick, onTzPromptsClick, onFinanceReportClick, onPromotionClick, onHomeClick, onProfileClick, onSignOut, onMenuClick }: TopbarProps) => {
+export const Topbar = ({ title, pageTabs, userName, userEmail, isAdmin, activeAccountId, unreadCount, onNotificationClick: _onNotificationClick, onAdminClick, onTestsClick, onGlossaryClick, onDiaryClick, onTzPromptsClick, onFinanceReportClick, onPromotionClick, onHomeClick, onProfileClick, onPropertieClick, onSignOut, onMenuClick }: TopbarProps) => {
   const initial = userName ? userName.charAt(0).toUpperCase() : (userEmail ? userEmail.charAt(0).toUpperCase() : '?')
   const displayName = userName || userEmail || 'Профиль'
   const [open, setOpen] = useState(false)
@@ -265,6 +266,18 @@ export const Topbar = ({ title, pageTabs, userName, userEmail, isAdmin, activeAc
 
               {/* Пункты */}
               <div className="py-1">
+                {onPropertieClick && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpen(false); onPropertieClick() }}
+                    className="flex w-full items-center gap-2.5 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  >
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-slate-400" fill="none" stroke="currentColor" strokeWidth="1.8">
+                      <path d="M4 7h16M4 12h10M4 17h16" />
+                    </svg>
+                    База объектов
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => { setOpen(false); onProfileClick() }}
