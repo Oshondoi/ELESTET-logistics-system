@@ -1749,18 +1749,19 @@ Deno.serve(async (req: Request) => {
     if (itemRows.length > 30000) return err('В одном документе Teksher не больше 30 000 КИЗ.')
     if (itemRows.some((item) => item.validation_level === 'unchecked')) return err('Сначала проверьте все КИЗы.')
     if (itemRows.some((item) => item.validation_level === 'error')) return err('Отправка закрыта: в документе есть КИЗы с ошибкой.')
-    if (shipment.scheme === 'fbo') {
+    if (shipment.source_kind !== 'operation' && shipment.scheme === 'fbo') {
       const { data: supply } = await svc.from('fulfillment_supplies').select('wb_supply_id').eq('id', shipment.fulfillment_supply_id).maybeSingle()
       const wbId = String(supply?.wb_supply_id ?? '').trim()
       if (!/^\d+$/.test(wbId)) return err('У FBO-поставки ещё нет числового ID WB. Черновик сохранён, отправка закрыта.')
       if (String(shipment.document_number ?? '').trim() !== wbId) return err('Номер документа должен совпадать с числовым ID поставки WB.')
     }
-    if (shipment.scheme === 'fbs' && String(shipment.document_number ?? '').trim() !== String(shipment.wb_supply_id ?? '').trim()) {
+    if (shipment.source_kind !== 'operation' && shipment.scheme === 'fbs' && String(shipment.document_number ?? '').trim() !== String(shipment.wb_supply_id ?? '').trim()) {
       return err('Номер документа должен совпадать с ID поставки FBS.')
     }
 
-    const today = new Date().toISOString().slice(0, 10)
-    if (String(shipment.shipment_date) > today) return err('Дата отгрузки не может быть позже даты создания операции трансграна')
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bishkek', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    if (String(shipment.document_date) > today) return err('Дата документа не может быть позже сегодня')
+    if (String(shipment.shipment_date) > today) return err('Дата отгрузки не может быть позже сегодня')
     const expectedGtins = [...new Set(itemRows.map((item) => extractGtin(String(item.kiz_normalized ?? item.kiz_raw ?? ''))).filter(Boolean))] as string[]
     if (expectedGtins.length === 0) return err('В КИЗах не найден ни один корректный GTIN')
     if (SPECIAL_DATE_GROUPS.has(String(shipment.product_group_alias))) {

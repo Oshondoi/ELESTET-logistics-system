@@ -1,5 +1,10 @@
 # Tech Context
 
+## Трансгран из операций — 10.12.2026
+
+- В production применён `supabase/patch_transgran_from_operations.sql`. Есть `list_transgran_print_operations(uuid)` и `prepare_transgran_from_operations(uuid, text[], date, date)`. `transgran_shipments.source_kind` принимает `operation`. У `transgran_items` вид пары `operation` может быть без `source_pair_id`. Значение по умолчанию `product_group_alias` — пустая строка.
+- `teksher-auth` развёрнута в тот же день. `transgran_submit` отвергает дату документа и дату отгрузки позже сегодняшнего дня по `Asia/Bishkek`. Для `source_kind = operation` номер документа не сверяется с ID WB. Живую отправку не проверяли.
+
 ## Teksher courier — 09.12.2026
 
 - Вызовы `https://label.teksher.kg` из `teksher-auth` и `tnved-sync` идут через `supabase/functions/_shared/teksherRoute.ts`. Режим читается из `public.teksher_route` (`direct` или `courier`), кэш 3 секунды. Патч `supabase/patch_teksher_route.sql` применён в production.

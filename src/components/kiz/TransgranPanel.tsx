@@ -4,6 +4,10 @@ import { supabase } from '../../lib/supabase'
 import type { Store } from '../../types'
 import { PhotoThumb } from '../ui/PhotoThumb'
 
+function bishkekToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bishkek', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+}
+
 type ShipmentStatus = 'draft' | 'checking' | 'ready' | 'submitting' | 'waiting' | 'progress' | 'completed' | 'rejected' | 'cancel_requested' | 'cancelled' | 'error'
 
 interface Shipment {
@@ -11,6 +15,7 @@ interface Shipment {
   account_id: string
   store_id: string
   scheme: 'fbo' | 'fbs'
+  source_kind?: 'fulfillment_supply' | 'fbs_supply' | 'operation'
   fulfillment_supply_id: string | null
   wb_supply_id: string | null
   document_number: string | null
@@ -100,6 +105,16 @@ interface FbsSource {
   wb_created_at: string | null
 }
 
+interface PrintOperation {
+  operation_id: string
+  code_count: number
+  extension: string
+  product_group_name: string | null
+  operation_type: string | null
+  created_at: string | null
+  gtin: string | null
+}
+
 const DATE_GROUPS = new Set(['petfood', 'chemistry', 'milk', 'autofluids'])
 
 const STATUS: Record<ShipmentStatus, { label: string; cls: string }> = {
@@ -137,6 +152,13 @@ const SPOT_STATUS = [
 function displayDate(value: string | null | undefined) {
   if (!value) return '—'
   return new Date(value).toLocaleDateString('ru-RU')
+}
+
+function shipmentTitle(shipment: Pick<Shipment, 'scheme' | 'source_kind' | 'document_number' | 'wb_supply_id' | 'part_number'>) {
+  const number = shipment.document_number || (shipment.source_kind === 'operation' ? '' : shipment.wb_supply_id) || 'без номера'
+  const scheme = shipment.source_kind === 'operation' && !shipment.document_number ? 'Операция' : shipment.scheme.toUpperCase()
+  const part = (shipment.part_number ?? 1) > 1 ? ` · часть ${shipment.part_number}` : ''
+  return `${scheme} · ${number}${part}`
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -257,8 +279,14 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
   const [fboSources, setFboSources] = useState<FboSource[]>([])
   const [fbsSources, setFbsSources] = useState<FbsSource[]>([])
   const [groups, setGroups] = useState<Group[]>([])
-  const [sourceType, setSourceType] = useState<'fbo' | 'fbs'>('fbo')
+  const [sourceType, setSourceType] = useState<'fbo' | 'fbs' | 'operations'>('fbo')
   const [sourceId, setSourceId] = useState('')
+  const [printOperations, setPrintOperations] = useState<PrintOperation[]>([])
+  const [operationsReady, setOperationsReady] = useState(true)
+  const [operationIds, setOperationIds] = useState<string[]>([])
+  const [operationQuery, setOperationQuery] = useState('')
+  const [batchDocumentDate, setBatchDocumentDate] = useState('')
+  const [batchShipmentDate, setBatchShipmentDate] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [items, setItems] = useState<Item[]>([])
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([])
@@ -299,9 +327,17 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
       const { data: fbs, error: fbsError } = await (supabase as any).from('fbs_supplies').select('wb_supply_id,name,done,wb_created_at,raw_data').eq('store_id', store.id).order('wb_created_at', { ascending: false }).limit(200)
       if (fbsError) throw fbsError
       setFbsSources((fbs ?? []).map((row: Record<string, any>) => ({ wb_supply_id: row.wb_supply_id, name: row.name, done: row.done, wb_created_at: row.wb_created_at, destination_name: String(object(row.raw_data).destinationOfficeName ?? object(row.raw_data).destinationName ?? '') || null })))
+      const operations = await (supabase as any).rpc('list_transgran_print_operations', { p_store_id: store.id })
+      if (operations.error && /list_transgran_print_operations|schema cache|PGRST202/i.test(`${operations.error.code ?? ''} ${operations.error.message ?? ''}`)) {
+        setOperationsReady(false)
+        setPrintOperations([])
+      } else if (!operations.error) {
+        setOperationsReady(true)
+        setPrintOperations((operations.data ?? []) as PrintOperation[])
+      }
       if (connected) {
         try { const result = await invoke(store.id, 'product_groups'); setGroups(array(result.items).map(object) as Group[]) }
-        catch { setGroups([{ alias: 'lp', code: '1', name: 'Одежда и товары лёгкой промышленности' }]) }
+        catch { setGroups([]) }
       }
     } catch (reason) { setMessage({ type: 'error', text: invokeError(reason) }) }
     finally { setLoading(false) }
@@ -335,30 +371,131 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
     finally { setLoading(false) }
   }
 
-  const createShipment = () => run(async () => {
-    if (!supabase || !sourceId) throw new Error('Выберите поставку')
-    let rpc = sourceType === 'fbo'
-      ? await (supabase as any).rpc('prepare_transgran_from_fbo', { p_supply_id: sourceId })
-      : await (supabase as any).rpc('prepare_transgran_from_fbs', { p_store_id: store.id, p_wb_supply_id: sourceId })
-    if (rpc.error && /prepare_transgran|schema cache|PGRST202/i.test(`${rpc.error.code ?? ''} ${rpc.error.message ?? ''}`)) {
-      rpc = sourceType === 'fbo'
-        ? await (supabase as any).rpc('create_transgran_from_fbo', { p_supply_id: sourceId })
-        : await (supabase as any).rpc('create_transgran_from_fbs', { p_store_id: store.id, p_wb_supply_id: sourceId })
-      if (rpc.error) throw new Error(rpc.error.message)
-      setSelectedId(String(rpc.data)); setSourceId('')
-      return
+  const groupFields = () => {
+    const alias = String(form.product_group_alias ?? '').trim()
+    const known = groups.find((entry) => String(entry.alias ?? '') === alias)
+    return {
+      product_group_id: known?.id ?? null,
+      product_group_code: known?.code ?? null,
+      product_group_alias: alias,
+      product_group_name: known?.name ?? (alias ? form.product_group_name ?? null : null),
     }
-    if (rpc.error) throw new Error(rpc.error.message)
-    const payload = (rpc.data ?? {}) as { ids?: string[]; message?: string }
-    const first = payload.ids?.[0]
-    if (!first) throw new Error(payload.message || 'Документ не создан')
-    setSelectedId(String(first)); setSourceId('')
-    if (payload.message) setMessage({ type: 'ok', text: payload.message })
+  }
+
+  const sendComplete = async (ids: string[]) => {
+    if (!supabase || ids.length === 0) return { sent: 0, skipped: ids.length, declined: false }
+    const limit = bishkekToday()
+    const { data, error } = await (supabase as any).from('transgran_shipments')
+      .select('id,document_number,document_date,shipment_date,product_group_alias,movement_kind,teksher_operation_id')
+      .in('id', ids)
+    if (error) throw error
+    const rows = (data ?? []) as Array<{
+      id: string
+      document_number: string | null
+      document_date: string | null
+      shipment_date: string | null
+      product_group_alias: string | null
+      movement_kind: string | null
+      teksher_operation_id: string | null
+    }>
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    const ready = ids.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => {
+      if (!row) return false
+      const documentDate = String(row.document_date ?? '')
+      const shipmentDate = String(row.shipment_date ?? '')
+      return Boolean(String(row.document_number ?? '').trim())
+        && Boolean(String(row.product_group_alias ?? '').trim())
+        && Boolean(documentDate) && Boolean(shipmentDate)
+        && documentDate <= limit && shipmentDate <= limit
+        && row.movement_kind !== 'inside_russia'
+        && !row.teksher_operation_id
+    })
+    if (ready.length === 0) return { sent: 0, skipped: ids.length, declined: false }
+    if (!window.confirm(`Отправить в Teksher готовые документы: ${ready.length}. Они уйдут по очереди. Черновики без номера, группы или дат останутся.`)) {
+      return { sent: 0, skipped: ids.length, declined: true }
+    }
+    let sent = 0
+    for (const row of ready) {
+      const shipmentId = String(row.id)
+      try {
+        await invoke(store.id, 'transgran_diagnose', { shipment_id: shipmentId })
+        const { data: itemRows, error: itemError } = await (supabase as any).from('transgran_items').select('validation_level').eq('shipment_id', shipmentId)
+        if (itemError) throw itemError
+        const levels = (itemRows ?? []) as Array<{ validation_level: string }>
+        if (levels.some((item) => item.validation_level === 'error')) throw new Error('В документе есть КИЗы с ошибкой.')
+        if (levels.some((item) => item.validation_level === 'unchecked')) throw new Error('Проверка не закрыла все КИЗы.')
+        await invoke(store.id, 'transgran_submit', { shipment_id: shipmentId })
+        sent += 1
+      } catch (reason) {
+        const detail = invokeError(reason)
+        throw new Error(sent > 0 ? `Отправлено документов: ${sent}. Очередь остановлена: ${detail}` : `Очередь остановлена: ${detail}`)
+      }
+    }
+    return { sent, skipped: ids.length - ready.length, declined: false }
+  }
+
+  const createShipment = () => run(async () => {
+    if (!supabase) throw new Error('Supabase не инициализирован')
+    const limit = bishkekToday()
+    if ((batchDocumentDate && batchDocumentDate > limit) || (batchShipmentDate && batchShipmentDate > limit)) {
+      throw new Error('Дата не может быть позже сегодня.')
+    }
+    let ids: string[] = []
+    let text = ''
+    if (sourceType === 'operations') {
+      if (operationIds.length === 0) throw new Error('Выберите хотя бы одну операцию')
+      const rpc = await (supabase as any).rpc('prepare_transgran_from_operations', {
+        p_store_id: store.id,
+        p_operation_ids: operationIds,
+        p_document_date: batchDocumentDate || null,
+        p_shipment_date: batchShipmentDate || null,
+      })
+      if (rpc.error) throw new Error(rpc.error.message)
+      const payload = (rpc.data ?? {}) as { ids?: string[]; message?: string }
+      ids = (payload.ids ?? []).map(String)
+      text = payload.message || 'Документы собраны.'
+      setOperationIds([])
+    } else {
+      if (!sourceId) throw new Error('Выберите поставку')
+      let rpc = sourceType === 'fbo'
+        ? await (supabase as any).rpc('prepare_transgran_from_fbo', { p_supply_id: sourceId })
+        : await (supabase as any).rpc('prepare_transgran_from_fbs', { p_store_id: store.id, p_wb_supply_id: sourceId })
+      if (rpc.error && /prepare_transgran|schema cache|PGRST202/i.test(`${rpc.error.code ?? ''} ${rpc.error.message ?? ''}`)) {
+        rpc = sourceType === 'fbo'
+          ? await (supabase as any).rpc('create_transgran_from_fbo', { p_supply_id: sourceId })
+          : await (supabase as any).rpc('create_transgran_from_fbs', { p_store_id: store.id, p_wb_supply_id: sourceId })
+        if (rpc.error) throw new Error(rpc.error.message)
+        ids = [String(rpc.data)]
+      } else {
+        if (rpc.error) throw new Error(rpc.error.message)
+        const payload = (rpc.data ?? {}) as { ids?: string[]; message?: string }
+        ids = (payload.ids ?? []).map(String)
+        text = payload.message || ''
+      }
+      if ((batchDocumentDate || batchShipmentDate) && ids.length > 0) {
+        const patch: Record<string, string> = {}
+        if (batchDocumentDate) patch.document_date = batchDocumentDate
+        if (batchShipmentDate) patch.shipment_date = batchShipmentDate
+        const { error } = await (supabase as any).from('transgran_shipments').update(patch).in('id', ids)
+        if (error) throw error
+      }
+      setSourceId('')
+    }
+    if (ids.length === 0) throw new Error(text || 'Документ не создан')
+    setSelectedId(ids[0])
+    try {
+      const queue = await sendComplete(ids)
+      const skipped = queue.skipped > 0 ? ` Черновиками осталось: ${queue.skipped}.` : ''
+      if (queue.declined) setMessage({ type: 'ok', text: `${text || 'Документы собраны.'} Отправка отменена, черновики сохранены.` })
+      else if (queue.sent > 0) setMessage({ type: 'ok', text: `${text || 'Документы собраны.'} В Teksher отправлено: ${queue.sent}.${skipped}` })
+      else setMessage({ type: 'ok', text: `${text || 'Документы собраны.'} В Teksher ничего не ушло: для отправки нужны номер, группа и обе даты.` })
+    } catch (reason) {
+      setMessage({ type: 'error', text: invokeError(reason) })
+    }
   })
 
   const save = () => run(async () => {
     if (!supabase || !selected) return
-    const group = groups.find((entry) => String(entry.alias ?? '') === String(form.product_group_alias ?? 'lp'))
     const payload = {
       document_number: form.document_number || null,
       document_date: form.document_date || null,
@@ -367,10 +504,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
       destination_name: form.destination_name || null,
       movement_kind: form.movement_kind || 'border_crossing',
       physical_status: form.physical_status || 'preparing',
-      product_group_id: group?.id ?? null,
-      product_group_code: group?.code ?? null,
-      product_group_alias: group?.alias ?? 'lp',
-      product_group_name: group?.name ?? null,
+      ...groupFields(),
       products_payload: form.products_payload ?? [],
       updated_at: new Date().toISOString(),
     }
@@ -401,13 +535,11 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
 
   const saveWithoutReload = async () => {
     if (!supabase || !selected) return
-    const group = groups.find((entry) => String(entry.alias ?? '') === String(form.product_group_alias ?? 'lp'))
     const { error } = await (supabase as any).from('transgran_shipments').update({
       document_number: form.document_number || null, document_date: form.document_date || null,
       shipment_date: form.shipment_date || null, destination_city: form.destination_city || null,
       destination_name: form.destination_name || null, movement_kind: form.movement_kind || 'border_crossing', physical_status: form.physical_status || 'preparing',
-      product_group_id: group?.id ?? null, product_group_code: group?.code ?? null,
-      product_group_alias: group?.alias ?? 'lp', product_group_name: group?.name ?? null,
+      ...groupFields(),
       products_payload: form.products_payload ?? [], updated_at: new Date().toISOString(),
     }).eq('id', selected.id)
     if (error) throw error
@@ -441,15 +573,28 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
   }, 'Данные СПОТ сохранены')
 
   const gtins = useMemo(() => [...new Set(items.map((item) => item.gtin).filter(Boolean))] as string[], [items])
+  const today = bishkekToday()
+  const fromOperation = selected?.source_kind === 'operation'
+  const visibleOperations = printOperations.filter((operation) => {
+    const query = operationQuery.trim().toLowerCase()
+    if (!query) return true
+    return [operation.operation_id, operation.extension, operation.product_group_name, operation.gtin, operation.operation_type]
+      .some((value) => String(value ?? '').toLowerCase().includes(query))
+  })
   const sendBlock = !selected || selected.teksher_operation_id || form.movement_kind === 'inside_russia' ? null
     : items.length === 0 ? 'В документе нет КИЗов.'
     : items.length > 30000 ? 'В одном документе не больше 30 000 КИЗ.'
     : !String(selected.product_group_alias ?? '').trim() ? 'Группа этих КИЗов не найдена в заказах эмиссии Teksher.'
     : items.some((item) => item.validation_level === 'unchecked') ? 'Сначала проверьте все КИЗы.'
     : items.some((item) => item.validation_level === 'error') ? 'Отправка закрыта: в документе есть КИЗы с ошибкой.'
-    : selected.scheme === 'fbo' && !/^\d+$/.test(String(selected.wb_supply_id ?? '').trim()) ? 'У FBO-поставки ещё нет числового ID WB.'
-    : selected.scheme === 'fbo' && String(form.document_number ?? '').trim() !== String(selected.wb_supply_id ?? '').trim() ? 'Номер документа должен совпадать с числовым ID поставки WB.'
-    : selected.scheme === 'fbs' && String(form.document_number ?? '').trim() !== String(selected.wb_supply_id ?? '').trim() ? 'Номер документа должен совпадать с ID поставки FBS.'
+    : fromOperation && !String(form.document_number ?? '').trim() ? 'Укажите номер документа. Его можно взять из поставки или вписать вручную.'
+    : !fromOperation && selected.scheme === 'fbo' && !/^\d+$/.test(String(selected.wb_supply_id ?? '').trim()) ? 'У FBO-поставки ещё нет числового ID WB.'
+    : !fromOperation && selected.scheme === 'fbo' && String(form.document_number ?? '').trim() !== String(selected.wb_supply_id ?? '').trim() ? 'Номер документа должен совпадать с числовым ID поставки WB.'
+    : !fromOperation && selected.scheme === 'fbs' && String(form.document_number ?? '').trim() !== String(selected.wb_supply_id ?? '').trim() ? 'Номер документа должен совпадать с ID поставки FBS.'
+    : !form.document_date ? 'Укажите дату документа.'
+    : !form.shipment_date ? 'Укажите дату отгрузки.'
+    : form.document_date > today ? 'Дата документа не может быть позже сегодня.'
+    : form.shipment_date > today ? 'Дата отгрузки не может быть позже сегодня.'
     : null
   const productsPayload = form.products_payload ?? []
   const setProductDate = (gtin: string, key: 'productionDate' | 'expirationDate', value: string) => {
@@ -461,17 +606,29 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
   if (!connected) return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><p className="font-medium text-slate-700">Сначала подключите Teksher на вкладке «Главная»</p></div>
 
   return <div className="space-y-4">
-    <div className="rounded-2xl border border-blue-100 bg-blue-50/60 p-4">
-      <p className="text-sm font-semibold text-blue-900">Трансгран — отдельный документ до пересечения границы</p>
-      <p className="mt-1 text-xs leading-relaxed text-blue-800">Приём КИЗов в партии означает только фактическую приёмку товара в ELESTET. Для FBO состав берётся из конкретной поставки внутри партии, для FBS — из конкретной поставки WB. Получатель маркировки для процесса WB: ООО «РВБ». Заявитель СПОТ определяется отдельно по документам белого ввоза.</p>
-    </div>
-
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-end gap-3">
-        <div><label className="mb-1 block text-xs font-medium text-slate-500">Схема</label><div className="flex rounded-xl bg-slate-100 p-1">{(['fbo', 'fbs'] as const).map((value) => <button key={value} type="button" onClick={() => { setSourceType(value); setSourceId('') }} className={`rounded-lg px-4 py-1.5 text-xs font-semibold ${sourceType === value ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500'}`}>{value.toUpperCase()}</button>)}</div></div>
-        <div className="min-w-[300px] flex-1"><label className="mb-1 block text-xs font-medium text-slate-500">Источник состава КИЗов</label><select value={sourceId} onChange={(event) => setSourceId(event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">— Выберите поставку —</option>{sourceType === 'fbo' ? fboSources.map((row) => <option key={row.id} value={row.id}>Партия {row.batch_short_id ?? row.batch_name} · поставка {row.supply_number} · {row.warehouse_name} · WB {row.wb_supply_id || 'ID не привязан'}</option>) : fbsSources.map((row) => <option key={row.wb_supply_id} value={row.wb_supply_id}>{row.wb_supply_id} · {row.name || 'без названия'} · {row.destination_name || 'склад не указан'} · {row.done ? 'закрыта' : 'открыта'}</option>)}</select></div>
-        <button type="button" onClick={() => void createShipment()} disabled={loading || !sourceId} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Создать документ</button>
+        <div><label className="mb-1 block text-xs font-medium text-slate-500">Источник</label><div className="flex rounded-xl bg-slate-100 p-1">{(['fbo', 'fbs', 'operations'] as const).map((value) => <button key={value} type="button" onClick={() => { setSourceType(value); setSourceId('') }} className={`rounded-lg px-4 py-1.5 text-xs font-semibold ${sourceType === value ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500'}`}>{value === 'operations' ? 'Операции' : value.toUpperCase()}</button>)}</div></div>
+        {sourceType !== 'operations' && <div className="min-w-[300px] flex-1"><label className="mb-1 block text-xs font-medium text-slate-500">Поставка</label><select value={sourceId} onChange={(event) => setSourceId(event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">— Выберите поставку —</option>{sourceType === 'fbo' ? fboSources.map((row) => <option key={row.id} value={row.id}>Партия {row.batch_short_id ?? row.batch_name} · поставка {row.supply_number} · {row.warehouse_name} · WB {row.wb_supply_id || 'ID не привязан'}</option>) : fbsSources.map((row) => <option key={row.wb_supply_id} value={row.wb_supply_id}>{row.wb_supply_id} · {row.name || 'без названия'} · {row.destination_name || 'склад не указан'} · {row.done ? 'закрыта' : 'открыта'}</option>)}</select></div>}
+        <label className="text-xs font-medium text-slate-500">Дата документа<input type="date" max={today} value={batchDocumentDate} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setBatchDocumentDate(value) }} className="mt-1 block rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label>
+        <label className="text-xs font-medium text-slate-500">Дата отгрузки<input type="date" max={today} value={batchShipmentDate} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setBatchShipmentDate(value) }} className="mt-1 block rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label>
+        <button type="button" onClick={() => void createShipment()} disabled={loading || (sourceType === 'operations' ? operationIds.length === 0 : !sourceId)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">{batchDocumentDate && batchShipmentDate ? 'Создать и отправить' : 'Создать черновики'}</button>
       </div>
+      {sourceType === 'operations' && <div className="mt-3 rounded-xl border border-slate-100">
+        <div className="flex items-center gap-2 border-b border-slate-100 p-2">
+          <input value={operationQuery} onChange={(event) => setOperationQuery(event.target.value)} placeholder="Поиск по операции, GTIN или группе" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
+          <button type="button" onClick={() => setOperationIds(visibleOperations.map((operation) => operation.operation_id))} className="rounded-lg px-2 py-1 text-xs font-medium text-slate-600">Все</button>
+          <button type="button" onClick={() => setOperationIds([])} className="rounded-lg px-2 py-1 text-xs font-medium text-slate-600">Снять</button>
+        </div>
+        <div className="max-h-48 overflow-y-auto p-2">
+          {!operationsReady && <p className="p-3 text-xs text-slate-500">Список операций появится после обновления базы.</p>}
+          {operationsReady && visibleOperations.length === 0 && <p className="p-3 text-xs text-slate-400">Нет сохранённых печатных CSV.</p>}
+          {visibleOperations.map((operation) => <label key={operation.operation_id} className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-slate-50">
+            <input type="checkbox" className="mt-0.5" checked={operationIds.includes(operation.operation_id)} onChange={() => setOperationIds((current) => current.includes(operation.operation_id) ? current.filter((id) => id !== operation.operation_id) : [...current, operation.operation_id])} />
+            <span><span className="font-medium text-slate-800">{operation.product_group_name || operation.extension || 'Группа не найдена'}</span> · {operation.code_count} КИЗ{operation.gtin ? ` · ${operation.gtin}` : ''}{operation.created_at ? ` · ${displayDate(operation.created_at)}` : ''}<span className="mt-0.5 block font-mono text-[10px] text-slate-400">{operation.operation_id}</span></span>
+          </label>)}
+        </div>
+      </div>}
     </div>
 
     {message && <div className={`rounded-xl border p-3 text-sm ${message.type === 'ok' ? 'border-emerald-100 bg-emerald-50 text-emerald-700' : 'border-red-100 bg-red-50 text-red-700'}`}>{message.text}</div>}
@@ -480,29 +637,29 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
       <div className="space-y-2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3">
         <div className="flex items-center justify-between px-1"><h3 className="text-sm font-semibold text-slate-800">Документы</h3><span className="text-xs text-slate-400">{shipments.length}</span></div>
         {shipments.map((shipment) => <button key={shipment.id} type="button" onClick={() => setSelectedId(shipment.id)} className={`w-full rounded-xl border p-3 text-left transition ${selectedId === shipment.id ? 'border-blue-300 bg-blue-50' : 'border-slate-100 hover:border-slate-200'}`}>
-          <div className="flex items-center justify-between gap-2"><span className="font-semibold text-slate-800">{shipment.scheme.toUpperCase()} · {shipment.document_number || shipment.wb_supply_id || 'без номера'}{(shipment.part_number ?? 1) > 1 ? ` · часть ${shipment.part_number}` : ''}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATUS[shipment.status].cls}`}>{STATUS[shipment.status].label}</span></div>
+          <div className="flex items-center justify-between gap-2"><span className="font-semibold text-slate-800">{shipmentTitle(shipment)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATUS[shipment.status].cls}`}>{STATUS[shipment.status].label}</span></div>
           <p className="mt-1 text-xs text-slate-500">{shipment.destination_city || shipment.destination_name || 'Город/склад не указан'}</p>
           <p className="mt-1 text-[11px] text-slate-400">КИЗов: {counts[shipment.id] ?? 0} · создан {displayDate(shipment.created_at)}</p>
         </button>)}
-        {!loading && shipments.length === 0 && <p className="p-5 text-center text-xs text-slate-400">Создайте первый документ из FBO- или FBS-поставки</p>}
+        {!loading && shipments.length === 0 && <p className="p-5 text-center text-xs text-slate-400">Создайте документ из поставки или из операций</p>}
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         {!selected ? <p className="py-24 text-center text-sm text-slate-400">Выберите документ слева</p> : <>
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-            <div><div className="flex items-center gap-2"><h3 className="text-base font-semibold text-slate-900">{selected.scheme.toUpperCase()} · {selected.wb_supply_id || 'поставка без WB ID'}</h3><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${STATUS[selected.status].cls}`}>{STATUS[selected.status].label}</span></div><p className="mt-1 text-xs text-slate-500">КИЗов: {items.length} · операция Teksher: {selected.teksher_operation_id || 'ещё не создана'}</p></div>
+            <div><div className="flex items-center gap-2"><h3 className="text-base font-semibold text-slate-900">{shipmentTitle(selected)}</h3><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${STATUS[selected.status].cls}`}>{STATUS[selected.status].label}</span></div><p className="mt-1 text-xs text-slate-500">КИЗов: {items.length} · операция Teksher: {selected.teksher_operation_id || 'ещё не создана'}</p></div>
             <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setModal(true); if (items.some((item) => item.validation_level === 'unchecked')) void diagnose() }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700">Список КИЗов и ошибки</button>{selected.teksher_operation_id && <button type="button" onClick={() => void sync()} disabled={loading} className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-700">Обновить из Teksher</button>}</div>
           </div>
 
           <div className="grid gap-4 py-4 sm:grid-cols-2 xl:grid-cols-3">
-            <label className="text-xs font-medium text-slate-500">Номер документа WB<input value={form.document_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, document_number: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} placeholder={selected.scheme === 'fbo' ? 'Числовой ID поставки' : 'WB-GI-…'} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
-            <label className="text-xs font-medium text-slate-500">Дата документа<input type="date" value={form.document_date ?? ''} onChange={(event) => setForm((current) => ({ ...current, document_date: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
-            <label className="text-xs font-medium text-slate-500">Дата отгрузки из КР<input type="date" value={form.shipment_date ?? ''} onChange={(event) => setForm((current) => ({ ...current, shipment_date: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+            <label className="text-xs font-medium text-slate-500">Номер документа WB<input value={form.document_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, document_number: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} placeholder={selected.source_kind === 'operation' ? 'Номер поставки WB' : selected.scheme === 'fbo' ? 'Числовой ID поставки' : 'WB-GI-…'} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+            <label className="text-xs font-medium text-slate-500">Дата документа<input type="date" max={today} value={form.document_date ?? ''} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setForm((current) => ({ ...current, document_date: value })) }} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+            <label className="text-xs font-medium text-slate-500">Дата отгрузки из КР<input type="date" max={today} value={form.shipment_date ?? ''} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setForm((current) => ({ ...current, shipment_date: value })) }} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
             <label className="text-xs font-medium text-slate-500">Город назначения<input value={form.destination_city ?? ''} onChange={(event) => setForm((current) => ({ ...current, destination_city: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} placeholder="Москва" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
             <label className="text-xs font-medium text-slate-500">Склад / посредник<input value={form.destination_name ?? ''} onChange={(event) => setForm((current) => ({ ...current, destination_name: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
             <label className="text-xs font-medium text-slate-500">Фактическое движение<select value={form.physical_status ?? 'preparing'} onChange={(event) => setForm((current) => ({ ...current, physical_status: event.target.value }))} disabled={Boolean(selected.teksher_operation_id && selected.status === 'completed')} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50">{PHYSICAL.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <label className="text-xs font-medium text-slate-500 sm:col-span-2 xl:col-span-3">Что происходит с товаром<select value={form.movement_kind ?? 'border_crossing'} onChange={(event) => setForm((current) => ({ ...current, movement_kind: event.target.value as Shipment['movement_kind'] }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50"><option value="border_crossing">Новый ввоз из Кыргызстана в Россию — нужен новый трансгран</option><option value="inside_russia">Товар уже ввезён в Россию — только связать FBS с прежней историей</option></select></label>
-            <label className="text-xs font-medium text-slate-500 sm:col-span-2 xl:col-span-3">Товарная группа Teksher<select value={form.product_group_alias ?? ''} onChange={(event) => setForm((current) => ({ ...current, product_group_alias: event.target.value, products_payload: [] }))} disabled={Boolean(selected.teksher_operation_id) || Boolean(selected.group_locked)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50">{!form.product_group_alias && <option value="">Группа не найдена в эмиссии</option>}{groups.length > 0 ? groups.map((group) => <option key={String(group.id ?? group.alias)} value={group.alias}>{group.name || group.alias} ({group.alias})</option>) : <option value="lp">Одежда и товары лёгкой промышленности (lp)</option>}</select></label>
+            <label className="text-xs font-medium text-slate-500 sm:col-span-2 xl:col-span-3">Товарная группа Teksher<select value={form.product_group_alias ?? ''} onChange={(event) => setForm((current) => ({ ...current, product_group_alias: event.target.value, products_payload: [] }))} disabled={Boolean(selected.teksher_operation_id) || Boolean(selected.group_locked)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50">{!form.product_group_alias && <option value="">Группа не найдена в эмиссии</option>}{form.product_group_alias && !groups.some((group) => group.alias === form.product_group_alias) && <option value={form.product_group_alias}>{form.product_group_name || form.product_group_alias}</option>}{groups.map((group) => <option key={String(group.id ?? group.alias)} value={group.alias}>{group.name || group.alias} ({group.alias})</option>)}</select></label>
           </div>
 
           <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"><p><span className="text-slate-400">Получатель:</span> <span className="font-semibold text-slate-700">{selected.recipient_name}</span></p><p className="mt-1"><span className="text-slate-400">ИНН / КПП:</span> {selected.recipient_inn} / {selected.recipient_kpp}</p><p className="mt-2 text-slate-500">Это получатель операции маркировки WB. Он не назначается автоматически заявителем СПОТ.</p></div>

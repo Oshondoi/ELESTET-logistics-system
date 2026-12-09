@@ -1,5 +1,12 @@
 # Supabase Schema
 
+## Transgran operations source (applied to production 10.12.2026)
+
+- Patch `supabase/patch_transgran_from_operations.sql`. `transgran_shipments.source_kind` is `fulfillment_supply`, `fbs_supply` or `operation`. An operation document does not require `fulfillment_supply_id` or `wb_supply_id`. Supply documents keep the old link checks.
+- `transgran_items.source_pair_id` may be null only when `source_pair_kind = operation`. Fulfillment and FBS items still require a pair id.
+- `prepare_transgran_from_operations(uuid, text[], date, date)` reads saved `kiz_print_codes`, keeps one product group from that emission operation, suggests a supply number and splits at 30 000 codes. `list_transgran_print_operations(uuid)` lists operations that already have a saved print file.
+- New `product_group_alias` default is an empty string. Existing rows were not rewritten. The 17–22.09.2026 note below is the earlier FBO/FBS-only shape.
+
 ## Client request v42 (applied to production Supabase 30.09.2026)
 
 - Layer `supabase/patch_request_completion_v42.sql` follows v41. `fulfillment_step_versions` records immutable confirmed results by batch/stage/step/version. RLS scopes private work snapshots to the stage company; application roles cannot insert/update/delete journal rows. Old row history is retained, new per-row reception auditing removed.
@@ -139,7 +146,7 @@
 - `fulfillment_kiz_pairs` stores the physical `box + product barcode + original/normalized KIZ` relationship, GTIN/serial, product/hierarchy snapshots, operator and scanner identity, and `draft/committed/deleted/replaced` lifecycle. `fulfillment_kiz_events` is immutable audit history.
 - KIZ intake preserves meaningful GS1 separators, rejects duplicate active codes and separates scanning from final box commit. Product/GTIN links can be prepared and confirmed, but physical intake does not require a currently available Teksher cabinet.
 - Parent removal and Excel content replacement move affected KIZ to `deleted/replaced` through audited database paths. FBO shipping is blocked while the supply has unresolved `draft` pairs.
-- `transgran_shipments`, `transgran_items`, `transgran_events` keep FBO and FBS as separate source kinds. Creation snapshots only confirmed source KIZ; one active transgran per source is protected by partial unique indexes; events cannot be edited or deleted.
+- Historical 17–22.09.2026 shape: `transgran_shipments` then allowed only FBO and FBS source kinds. From 10.12.2026 an operation source is also allowed; see the top section. Events still cannot be edited or deleted.
 - Teksher operation lifecycle and СПОТ lifecycle are distinct: diagnostic/create/sync/cancel belongs to Teksher, while СПОТ channel, carrier, vehicle, QR and customs declarations are stored separately.
 - Relevant patches: `patch_fulfillment_kiz_inventory.sql`, `patch_fulfillment_kiz_gtin_links.sql`, `patch_fulfillment_kiz_independent_of_teksher.sql`, `patch_transgran_workflow.sql`, `patch_teksher_emission_product_groups.sql`.
 - These migrations exist in `origin/main`; their exact deployed production version was not independently revalidated during the 24.09.2026 Memory Bank audit and must be checked before a future backend change.
