@@ -241,6 +241,7 @@ export function KizOrderModal({
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Артикул</label>
               <input
                 value={query}
+                onMouseDown={() => setListOpen(true)}
                 onFocus={() => setListOpen(true)}
                 onChange={(event) => { setQuery(event.target.value); setListOpen(true) }}
                 placeholder="Название, артикул, баркод или GTIN"
@@ -258,7 +259,7 @@ export function KizOrderModal({
                         onClick={() => {
                           setSelectedIds((current) => [...current, product.id])
                           setQuery('')
-                          setListOpen(false)
+                          setListOpen(true)
                         }}
                         className={`flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left last:border-0 ${linked ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
                       >
