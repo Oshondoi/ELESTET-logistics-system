@@ -1526,7 +1526,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
 
         {/* ══════ ТРАНСГРАН ══════ */}
         {tab === 'transgran' && activeStore && (
-          <TransgranPanel store={activeStore} connected={isConnected} reloadToken={transgranReload} />
+          <TransgranPanel store={activeStore} connected={isConnected} reloadToken={transgranReload} onNotify={showAction} />
         )}
 
         {/* ══════ КИЗ-КОДЫ ══════ */}

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
 import type { Store } from '../../types'
+import { fetchGtinLinkFaces } from '../../services/kizLinkService'
+import { printGtinsOnPage } from '../../services/kizCacheService'
+import { Modal } from '../ui/Modal'
 import { PhotoThumb } from '../ui/PhotoThumb'
 
 function bishkekToday() {
@@ -165,11 +168,62 @@ function displayDate(value: string | null | undefined) {
   return new Date(value).toLocaleDateString('ru-RU')
 }
 
+function matchesDetails(query: string, details: Array<unknown>) {
+  if (!query) return true
+  return details.some((value) => String(value ?? '').toLowerCase().includes(query))
+}
+
 function shipmentTitle(shipment: Pick<Shipment, 'scheme' | 'source_kind' | 'document_number' | 'wb_supply_id' | 'part_number'>) {
   const number = shipment.document_number || (shipment.source_kind === 'operation' ? '' : shipment.wb_supply_id) || 'без номера'
   const scheme = shipment.source_kind === 'operation' && !shipment.document_number ? 'Операция' : shipment.scheme.toUpperCase()
   const part = (shipment.part_number ?? 1) > 1 ? ` · часть ${shipment.part_number}` : ''
   return `${scheme} · ${number}${part}`
+}
+
+function linkFace(faces: Record<string, string | null>, gtin: string): string | null | undefined {
+  if (!gtin) return undefined
+  if (Object.prototype.hasOwnProperty.call(faces, gtin)) return faces[gtin]
+  const padded = gtin.replace(/\D/g, '').padStart(14, '0')
+  if (Object.prototype.hasOwnProperty.call(faces, padded)) return faces[padded]
+  for (const [key, url] of Object.entries(faces)) {
+    if (key.replace(/\D/g, '').padStart(14, '0') === padded) return url
+  }
+  return undefined
+}
+
+function gtinDigits(value: unknown): string {
+  return String(value ?? '').replace(/\D/g, '')
+}
+
+function rememberGtin(map: Map<string, string[]>, key: string, value: unknown) {
+  const gtin = gtinDigits(value)
+  if (!key || gtin.length < 8) return
+  const list = map.get(key) ?? []
+  if (!list.includes(gtin)) list.push(gtin)
+  map.set(key, list)
+}
+
+function gtinFromSgtin(sgtin: string): string {
+  if (!sgtin.startsWith('01')) return ''
+  return sgtin.slice(2, 16).replace(/\D/g, '')
+}
+
+function PickerPhotos({ gtins, faces, large = false }: { gtins: string[]; faces: Record<string, string | null>; large?: boolean }) {
+  const urls: string[] = []
+  const seen = new Set<string>()
+  for (const gtin of gtins) {
+    const face = linkFace(faces, gtin)
+    if (!face || seen.has(face)) continue
+    seen.add(face)
+    urls.push(face)
+  }
+  const className = large ? 'h-14 w-11 shrink-0 rounded-lg' : 'h-9 w-9 shrink-0 rounded-lg'
+  if (urls.length === 0) return <PhotoThumb url={null} className={className} previewZIndex={80} />
+  return <span className="flex shrink-0 flex-wrap gap-1">{urls.map((url) => <PhotoThumb key={url} url={url} className={className} previewZIndex={80} />)}</span>
+}
+
+function PickerGtinLines({ gtins }: { gtins: string[] }) {
+  return <>{gtins.map((gtin) => <span key={gtin} className="mt-0.5 block font-mono text-xs text-emerald-700">{gtin}</span>)}</>
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -182,6 +236,79 @@ function array(value: unknown): unknown[] {
 
 function invokeError(reason: unknown): string {
   return reason instanceof Error ? reason.message : 'Неизвестная ошибка'
+}
+
+async function loadFboSupplyGtins(supplyIds: string[]): Promise<Record<string, string[]>> {
+  const map = new Map<string, string[]>()
+  if (!supabase || supplyIds.length === 0) return {}
+  for (let index = 0; index < supplyIds.length; index += 40) {
+    const chunk = supplyIds.slice(index, index + 40)
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data, error } = await (supabase as any).from('fulfillment_kiz_pairs').select('supply_id,gtin').in('supply_id', chunk).eq('status', 'committed').range(from, from + 999)
+      if (error) throw error
+      for (const row of (data ?? []) as Array<{ supply_id?: string | null; gtin?: string | null }>) rememberGtin(map, String(row.supply_id ?? ''), row.gtin)
+      if (!data || data.length < 1000) break
+    }
+  }
+  return Object.fromEntries(map)
+}
+
+async function loadFbsSupplyGtins(storeId: string, supplyIds: string[]): Promise<Record<string, string[]>> {
+  const map = new Map<string, string[]>()
+  if (!supabase || supplyIds.length === 0) return {}
+  const barcodeGtin = new Map<string, string>()
+  for (let from = 0; from < 100000; from += 1000) {
+    const { data, error } = await (supabase as any).from('fulfillment_product_gtin_links').select('wb_barcode,gtin').eq('store_id', storeId).eq('active', true).range(from, from + 999)
+    if (error) throw error
+    for (const row of (data ?? []) as Array<{ wb_barcode?: string | null; gtin?: string | null }>) {
+      const barcode = String(row.wb_barcode ?? '')
+      const gtin = gtinDigits(row.gtin)
+      if (barcode && gtin) barcodeGtin.set(barcode, gtin)
+    }
+    if (!data || data.length < 1000) break
+  }
+  const orderSupply = new Map<string, string>()
+  const orderBarcodes = new Map<string, string[]>()
+  for (let index = 0; index < supplyIds.length; index += 40) {
+    const chunk = supplyIds.slice(index, index + 40)
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data, error } = await (supabase as any).from('fbs_orders').select('wb_order_id,supply_id,skus').eq('store_id', storeId).in('supply_id', chunk).range(from, from + 999)
+      if (error) throw error
+      for (const row of (data ?? []) as Array<{ wb_order_id?: string | null; supply_id?: string | null; skus?: unknown }>) {
+        const orderId = String(row.wb_order_id ?? '')
+        const supplyId = String(row.supply_id ?? '')
+        if (!orderId || !supplyId) continue
+        orderSupply.set(orderId, supplyId)
+        orderBarcodes.set(orderId, array(row.skus).map(String))
+        for (const barcode of orderBarcodes.get(orderId) ?? []) rememberGtin(map, supplyId, barcodeGtin.get(barcode))
+      }
+      if (!data || data.length < 1000) break
+    }
+  }
+  const orderIds = [...orderSupply.keys()]
+  for (let index = 0; index < orderIds.length; index += 80) {
+    const chunk = orderIds.slice(index, index + 80)
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data, error } = await (supabase as any).from('fbs_marking_pairs').select('order_id,sgtin').eq('store_id', storeId).in('order_id', chunk).range(from, from + 999)
+      if (error) throw error
+      for (const row of (data ?? []) as Array<{ order_id?: string | null; sgtin?: string | null }>) {
+        const supplyId = orderSupply.get(String(row.order_id ?? ''))
+        if (!supplyId) continue
+        rememberGtin(map, supplyId, gtinFromSgtin(String(row.sgtin ?? '')))
+      }
+      if (!data || data.length < 1000) break
+    }
+  }
+  return Object.fromEntries(map)
+}
+
+async function loadOperationGtins(storeId: string, operationIds: string[]): Promise<Record<string, string[]>> {
+  const merged: Record<string, string[]> = {}
+  for (let index = 0; index < operationIds.length; index += 50) {
+    const part = await printGtinsOnPage(storeId, operationIds.slice(index, index + 50))
+    Object.assign(merged, part)
+  }
+  return merged
 }
 
 async function invoke(storeId: string, action: string, extra: Record<string, unknown> = {}) {
@@ -284,7 +411,7 @@ function DiagnosticModal({ shipment, items, loading, onClose }: { shipment: Ship
   )
 }
 
-export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: Store; connected: boolean; reloadToken?: number }) {
+export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: { store: Store; connected: boolean; reloadToken?: number; onNotify?: (type: 'ok' | 'err', text: string) => void }) {
   const [shipments, setShipments] = useState<Shipment[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [fboSources, setFboSources] = useState<FboSource[]>([])
@@ -295,7 +422,8 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
   const [printOperations, setPrintOperations] = useState<PrintOperation[]>([])
   const [operationsReady, setOperationsReady] = useState(true)
   const [operationIds, setOperationIds] = useState<string[]>([])
-  const [operationQuery, setOperationQuery] = useState('')
+  const [pickerQuery, setPickerQuery] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [batchDocumentDate, setBatchDocumentDate] = useState('')
   const [batchShipmentDate, setBatchShipmentDate] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -308,6 +436,10 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
   const [useWbRecipient, setUseWbRecipient] = useState(false)
   const [reviewIds, setReviewIds] = useState<string[]>([])
+  const [linkFaces, setLinkFaces] = useState<Record<string, string | null>>({})
+  const [printGtinMap, setPrintGtinMap] = useState<Record<string, string[]>>({})
+  const [fboGtinMap, setFboGtinMap] = useState<Record<string, string[]>>({})
+  const [fbsGtinMap, setFbsGtinMap] = useState<Record<string, string[]>>({})
 
   const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null
 
@@ -332,22 +464,39 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
       if (batchError) throw batchError
       const batchRows = (batches ?? []) as Array<{ id: string; name: string; short_id: number | null }>
       const batchMap = new Map(batchRows.map((batch) => [batch.id, batch]))
+      let fboIds: string[] = []
       if (batchRows.length > 0) {
         const { data: supplies, error: supplyError } = await (supabase as any).from('fulfillment_supplies').select('id,batch_id,supply_number,warehouse_name,wb_supply_id').in('batch_id', batchRows.map((batch) => batch.id)).eq('destination_type', 'fbo').order('created_at', { ascending: false })
         if (supplyError) throw supplyError
-        setFboSources((supplies ?? []).map((row: Record<string, any>) => ({ ...row, wb_supply_id: row.wb_supply_id ?? null, batch_name: batchMap.get(row.batch_id)?.name ?? '', batch_short_id: batchMap.get(row.batch_id)?.short_id ?? null })) as FboSource[])
+        const fboRows = (supplies ?? []).map((row: Record<string, any>) => ({ ...row, wb_supply_id: row.wb_supply_id ?? null, batch_name: batchMap.get(row.batch_id)?.name ?? '', batch_short_id: batchMap.get(row.batch_id)?.short_id ?? null })) as FboSource[]
+        fboIds = fboRows.map((row) => row.id)
+        setFboSources(fboRows)
       } else setFboSources([])
       const { data: fbs, error: fbsError } = await (supabase as any).from('fbs_supplies').select('wb_supply_id,name,done,wb_created_at,raw_data').eq('store_id', store.id).order('wb_created_at', { ascending: false }).limit(200)
       if (fbsError) throw fbsError
-      setFbsSources((fbs ?? []).map((row: Record<string, any>) => ({ wb_supply_id: row.wb_supply_id, name: row.name, done: row.done, wb_created_at: row.wb_created_at, destination_name: String(object(row.raw_data).destinationOfficeName ?? object(row.raw_data).destinationName ?? '') || null })))
+      const fbsRows = (fbs ?? []).map((row: Record<string, any>) => ({ wb_supply_id: row.wb_supply_id, name: row.name, done: row.done, wb_created_at: row.wb_created_at, destination_name: String(object(row.raw_data).destinationOfficeName ?? object(row.raw_data).destinationName ?? '') || null })) as FbsSource[]
+      setFbsSources(fbsRows)
       const operations = await (supabase as any).rpc('list_transgran_print_operations', { p_store_id: store.id })
+      let operationIds: string[] = []
       if (operations.error && /list_transgran_print_operations|schema cache|PGRST202/i.test(`${operations.error.code ?? ''} ${operations.error.message ?? ''}`)) {
         setOperationsReady(false)
         setPrintOperations([])
       } else if (!operations.error) {
+        const operationRows = (operations.data ?? []) as PrintOperation[]
+        operationIds = operationRows.map((row) => row.operation_id)
         setOperationsReady(true)
-        setPrintOperations((operations.data ?? []) as PrintOperation[])
+        setPrintOperations(operationRows)
       }
+      const [faces, operationCodes, fboCodes, fbsCodes] = await Promise.all([
+        fetchGtinLinkFaces(store.id).catch(() => ({}) as Record<string, string | null>),
+        loadOperationGtins(store.id, operationIds).catch(() => ({}) as Record<string, string[]>),
+        loadFboSupplyGtins(fboIds).catch(() => ({}) as Record<string, string[]>),
+        loadFbsSupplyGtins(store.id, fbsRows.map((row) => row.wb_supply_id)).catch(() => ({}) as Record<string, string[]>),
+      ])
+      setLinkFaces(faces)
+      setPrintGtinMap(operationCodes)
+      setFboGtinMap(fboCodes)
+      setFbsGtinMap(fbsCodes)
       if (connected) {
         try { const result = await invoke(store.id, 'product_groups'); setGroups(array(result.items).map(object) as Group[]) }
         catch { setGroups([]) }
@@ -380,7 +529,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
 
   const run = async (task: () => Promise<void>, success?: string) => {
     setLoading(true); setMessage(null)
-    try { await task(); if (success) setMessage({ type: 'ok', text: success }); await load() }
+    try { await task(); if (success) onNotify?.('ok', success); await load() }
     catch (reason) { setMessage({ type: 'error', text: invokeError(reason) }) }
     finally { setLoading(false) }
   }
@@ -446,7 +595,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
     if (ids.length === 0) throw new Error(text || 'Документ не создан')
     setSelectedId(ids[0])
     setReviewIds(ids)
-    setMessage({ type: 'ok', text: `${text || 'Черновик сохранён.'} В Teksher ничего не отправлено. Проверьте поля и подтвердите этот документ.` })
+    onNotify?.('ok', `${text || 'Черновик сохранён.'} В Teksher ничего не отправлено. Проверьте поля и подтвердите этот документ.`)
   })
 
   const save = () => run(async () => {
@@ -485,7 +634,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
     await saveWithoutReload()
     const warningCount = items.filter((item) => item.validation_level === 'warning').length
     const text = warningCount
-      ? `Проверка показывает предупреждений: ${warningCount}. Они не закрывают отправку. Создать трансгран в Teksher?`
+      ? `Проверка показывает предупреждений: ${warningCount}. Они не закрывают отправку. Подтвердить отправку в Teksher?`
       : 'Создать операцию трансграна в Teksher? После этого редактирование документа будет закрыто.'
     if (!window.confirm(text)) return
     await invoke(store.id, 'transgran_submit', { shipment_id: selected.id })
@@ -534,12 +683,52 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
   const gtins = useMemo(() => [...new Set(items.map((item) => item.gtin).filter(Boolean))] as string[], [items])
   const today = bishkekToday()
   const fromOperation = selected?.source_kind === 'operation'
-  const visibleOperations = printOperations.filter((operation) => {
-    const query = operationQuery.trim().toLowerCase()
-    if (!query) return true
-    return [operation.operation_id, operation.extension, operation.product_group_name, operation.gtin, operation.operation_type]
-      .some((value) => String(value ?? '').toLowerCase().includes(query))
-  })
+  const selectedOperations = operationIds
+    .map((id) => printOperations.find((operation) => operation.operation_id === id))
+    .filter((operation): operation is PrintOperation => Boolean(operation))
+  const pickerText = pickerQuery.trim().toLowerCase()
+  const operationGtinList = (operation: PrintOperation) => {
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const value of [operation.gtin, ...(printGtinMap[operation.operation_id] ?? [])]) {
+      const gtin = gtinDigits(value)
+      if (!gtin || seen.has(gtin)) continue
+      seen.add(gtin)
+      result.push(gtin)
+    }
+    return result
+  }
+  const visibleOperations = printOperations.filter((operation) => operationIds.includes(operation.operation_id) ? false : matchesDetails(pickerText, [
+    ...Object.values(operation),
+    ...operationGtinList(operation),
+    operation.created_at ? displayDate(operation.created_at) : '',
+    `${operation.code_count} КИЗ`,
+  ]))
+  const selectedFbo = fboSources.find((row) => row.id === sourceId) ?? null
+  const selectedFbs = fbsSources.find((row) => row.wb_supply_id === sourceId) ?? null
+  const visibleFbo = fboSources.filter((row) => row.id === sourceId ? false : matchesDetails(pickerText, [
+    ...Object.values(row),
+    ...(fboGtinMap[row.id] ?? []),
+    `Партия ${row.batch_short_id ?? row.batch_name}`,
+    `поставка ${row.supply_number}`,
+    row.wb_supply_id ? `WB ${row.wb_supply_id}` : 'ID не привязан',
+  ]))
+  const visibleFbs = fbsSources.filter((row) => row.wb_supply_id === sourceId ? false : matchesDetails(pickerText, [
+    ...Object.values(row),
+    ...(fbsGtinMap[row.wb_supply_id] ?? []),
+    row.done ? 'закрыта' : 'открыта',
+    row.wb_created_at ? displayDate(row.wb_created_at) : '',
+    row.name || 'без названия',
+    row.destination_name || 'склад не указан',
+  ]))
+  const openPicker = () => { setPickerQuery(''); setPickerOpen(true) }
+  const pickerButton = sourceType === 'operations'
+    ? (selectedOperations.length > 0 ? `Операции: ${selectedOperations.length}` : 'Выбрать операции')
+    : sourceType === 'fbo' && selectedFbo
+      ? `Поставка ${selectedFbo.supply_number}`
+      : sourceType === 'fbs' && selectedFbs
+        ? selectedFbs.wb_supply_id
+        : 'Выбрать поставку'
   const sendBlock = !selected || selected.teksher_operation_id || form.movement_kind === 'inside_russia' ? null
     : items.length === 0 ? 'В документе нет КИЗов.'
     : items.length > 30000 ? 'В одном документе не больше 30 000 КИЗ.'
@@ -585,33 +774,28 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
 
   if (!connected) return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><p className="font-medium text-slate-700">Сначала подключите Teksher на вкладке «Главная»</p></div>
 
-  return <div className="space-y-4">
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-end gap-3">
-        <div><label className="mb-1 block text-xs font-medium text-slate-500">Источник</label><div className="flex rounded-xl bg-slate-100 p-1">{(['fbo', 'fbs', 'operations'] as const).map((value) => <button key={value} type="button" onClick={() => { setSourceType(value); setSourceId('') }} className={`rounded-lg px-4 py-1.5 text-xs font-semibold ${sourceType === value ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500'}`}>{value === 'operations' ? 'Операции' : value.toUpperCase()}</button>)}</div></div>
-        {sourceType !== 'operations' && <div className="min-w-[300px] flex-1"><label className="mb-1 block text-xs font-medium text-slate-500">Поставка</label><select value={sourceId} onChange={(event) => setSourceId(event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">— Выберите поставку —</option>{sourceType === 'fbo' ? fboSources.map((row) => <option key={row.id} value={row.id}>Партия {row.batch_short_id ?? row.batch_name} · поставка {row.supply_number} · {row.warehouse_name} · WB {row.wb_supply_id || 'ID не привязан'}</option>) : fbsSources.map((row) => <option key={row.wb_supply_id} value={row.wb_supply_id}>{row.wb_supply_id} · {row.name || 'без названия'} · {row.destination_name || 'склад не указан'} · {row.done ? 'закрыта' : 'открыта'}</option>)}</select></div>}
-        <label className="text-xs font-medium text-slate-500">Дата документа<input type="date" max={today} value={batchDocumentDate} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setBatchDocumentDate(value) }} className="mt-1 block rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label>
-        <label className="text-xs font-medium text-slate-500">Дата отгрузки<input type="date" max={today} value={batchShipmentDate} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setBatchShipmentDate(value) }} className="mt-1 block rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label>
-        <button type="button" onClick={() => void createShipment()} disabled={loading || (sourceType === 'operations' ? operationIds.length === 0 : !sourceId)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Создать документ</button>
+  return <div className="space-y-3">
+    <div className="elestet-section-header">
+      <div className="flex gap-2">
+        {(['fbo', 'fbs', 'operations'] as const).map((value) => (
+          <button key={value} type="button" onClick={() => { setSourceType(value); setSourceId(''); setPickerOpen(false) }} className={sourceType === value ? 'elestet-btn elestet-btn-primary' : 'elestet-btn is-quiet'}>{value === 'operations' ? 'Операции' : value.toUpperCase()}</button>
+        ))}
       </div>
-      {sourceType === 'operations' && <div className="mt-3 rounded-xl border border-slate-100">
-        <div className="flex items-center gap-2 border-b border-slate-100 p-2">
-          <input value={operationQuery} onChange={(event) => setOperationQuery(event.target.value)} placeholder="Поиск по операции, GTIN или группе" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
-          <button type="button" onClick={() => setOperationIds(visibleOperations.map((operation) => operation.operation_id))} className="rounded-lg px-2 py-1 text-xs font-medium text-slate-600">Все</button>
-          <button type="button" onClick={() => setOperationIds([])} className="rounded-lg px-2 py-1 text-xs font-medium text-slate-600">Снять</button>
-        </div>
-        <div className="max-h-48 overflow-y-auto p-2">
-          {!operationsReady && <p className="p-3 text-xs text-slate-500">Список операций появится после обновления базы.</p>}
-          {operationsReady && visibleOperations.length === 0 && <p className="p-3 text-xs text-slate-400">Нет сохранённых печатных CSV.</p>}
-          {visibleOperations.map((operation) => <label key={operation.operation_id} className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-slate-50">
-            <input type="checkbox" className="mt-0.5" checked={operationIds.includes(operation.operation_id)} onChange={() => setOperationIds((current) => current.includes(operation.operation_id) ? current.filter((id) => id !== operation.operation_id) : [...current, operation.operation_id])} />
-            <span><span className="font-medium text-slate-800">{operation.product_group_name || operation.extension || 'Группа не найдена'}</span> · {operation.code_count} КИЗ{operation.gtin ? ` · ${operation.gtin}` : ''}{operation.created_at ? ` · ${displayDate(operation.created_at)}` : ''}<span className="mt-0.5 block font-mono text-[10px] text-slate-400">{operation.operation_id}</span></span>
-          </label>)}
-        </div>
-      </div>}
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-500">
+          Дата документа
+          <input type="date" max={today} value={batchDocumentDate} aria-label="Дата документа" onChange={(event) => { const value = event.target.value; if (value && value > today) return; setBatchDocumentDate(value) }} className="h-[34px] rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal text-slate-800 outline-none focus:border-blue-400" />
+        </label>
+        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-500">
+          Дата отгрузки
+          <input type="date" max={today} value={batchShipmentDate} aria-label="Дата отгрузки" onChange={(event) => { const value = event.target.value; if (value && value > today) return; setBatchShipmentDate(value) }} className="h-[34px] rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal text-slate-800 outline-none focus:border-blue-400" />
+        </label>
+        <button type="button" onClick={openPicker} className="elestet-btn max-w-[240px] truncate">{pickerButton}</button>
+        <button type="button" onClick={() => void createShipment()} disabled={loading || (sourceType === 'operations' ? operationIds.length === 0 : !sourceId)} className="elestet-btn elestet-btn-primary">Создать документ (черновик)</button>
+      </div>
     </div>
 
-    {message && <div className={`rounded-xl border p-3 text-sm ${message.type === 'ok' ? 'border-emerald-100 bg-emerald-50 text-emerald-700' : 'border-red-100 bg-red-50 text-red-700'}`}>{message.text}</div>}
+    {message?.type === 'error' && <div className="rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">{message.text}</div>}
 
     <div className="grid min-h-[520px] gap-4 lg:grid-cols-[330px_1fr]">
       <div className="space-y-2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3">
@@ -681,7 +865,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
 
           {sendBlock && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{sendBlock}</p>}
           <div className="mt-5 flex flex-wrap gap-2">
-            {!selected.teksher_operation_id && <><button type="button" onClick={() => void save()} disabled={loading} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 disabled:opacity-40">Сохранить</button><button type="button" onClick={() => void diagnose()} disabled={loading || checking} className="rounded-xl border border-blue-200 px-4 py-2 text-sm font-medium text-blue-700 disabled:opacity-40">{checking ? 'Проверяем поштучно…' : 'Проверить все КИЗы'}</button>{form.movement_kind !== 'inside_russia' && <button type="button" onClick={() => void submit()} disabled={loading || Boolean(sendBlock)} title={sendBlock ?? undefined} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Создать трансгран в Teksher</button>}</>}
+            {!selected.teksher_operation_id && <><button type="button" onClick={() => void save()} disabled={loading} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 disabled:opacity-40">Сохранить</button><button type="button" onClick={() => void diagnose()} disabled={loading || checking} className="rounded-xl border border-blue-200 px-4 py-2 text-sm font-medium text-blue-700 disabled:opacity-40">{checking ? 'Проверяем поштучно…' : 'Проверить все КИЗы'}</button>{form.movement_kind !== 'inside_russia' && <button type="button" onClick={() => void submit()} disabled={loading || Boolean(sendBlock)} title={sendBlock ?? undefined} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Подтвердить отправку</button>}</>}
             {selected.teksher_operation_id && ['WAITING', 'PROGRESS'].includes(String(selected.teksher_status).toUpperCase()) && <button type="button" onClick={() => void cancel()} disabled={loading} className="rounded-xl border border-red-200 px-4 py-2 text-sm font-medium text-red-600 disabled:opacity-40">Запросить отмену</button>}
           </div>
 
@@ -690,6 +874,140 @@ export function TransgranPanel({ store, connected, reloadToken = 0 }: { store: S
       </div>
     </div>
     {modal && selected && <DiagnosticModal shipment={selected} items={items} loading={checking} onClose={() => setModal(false)} />}
+    <Modal
+      open={pickerOpen}
+      tall
+      fill
+      title={sourceType === 'operations' ? 'Операции' : sourceType === 'fbo' ? 'Поставка FBO' : 'Поставка FBS'}
+      onClose={() => setPickerOpen(false)}
+      footer={(
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setPickerOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">Закрыть</button>
+          <button type="button" onClick={() => { setPickerOpen(false); void createShipment() }} disabled={loading || (sourceType === 'operations' ? operationIds.length === 0 : !sourceId)} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-40">Создать документ (черновик)</button>
+        </div>
+      )}
+    >
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-[40%] min-w-0 flex-col overflow-hidden border-r border-slate-200 p-4">
+          <div className="flex min-h-0 flex-1 flex-col">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Поиск</label>
+            <input
+              value={pickerQuery}
+              onChange={(event) => setPickerQuery(event.target.value)}
+              placeholder="Поиск"
+              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400"
+            />
+            <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                {sourceType === 'operations' && <>
+                  {!operationsReady && <p className="px-3 py-2 text-sm text-slate-400">Список операций появится после обновления базы.</p>}
+                  {operationsReady && visibleOperations.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">{printOperations.length === 0 ? 'Нет операций с кодами в статусе «Нанесен».' : 'Ничего не найдено'}</p>}
+                  {visibleOperations.map((operation) => {
+                    const gtins = operationGtinList(operation)
+                    return (
+                    <button key={operation.operation_id} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setOperationIds((current) => current.includes(operation.operation_id) ? current : [...current, operation.operation_id])} className="flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left last:border-0 hover:bg-slate-50">
+                      <PickerPhotos gtins={gtins} faces={linkFaces} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-slate-800">{operation.product_group_name || operation.extension || 'Группа не найдена'}</span>
+                        <span className="block truncate text-xs text-slate-400"><span className="font-semibold text-slate-800">{operation.code_count} КИЗ</span>{operation.created_at ? <> · <span className="font-semibold text-slate-800">{displayDate(operation.created_at)}</span></> : null}</span>
+                        <span className="block truncate font-mono text-[10px] text-slate-400">{operation.operation_id}</span>
+                        <PickerGtinLines gtins={gtins} />
+                      </span>
+                    </button>
+                    )
+                  })}
+                </>}
+                {sourceType === 'fbo' && <>
+                  {visibleFbo.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">{fboSources.length === 0 ? 'Нет поставок FBO.' : 'Ничего не найдено'}</p>}
+                  {visibleFbo.map((row) => {
+                    const gtins = fboGtinMap[row.id] ?? []
+                    return (
+                    <button key={row.id} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setSourceId(row.id)} className="flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left last:border-0 hover:bg-slate-50">
+                      <PickerPhotos gtins={gtins} faces={linkFaces} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-slate-800">Партия {row.batch_short_id ?? row.batch_name} · поставка {row.supply_number}</span>
+                        <span className="block truncate text-xs text-slate-400">{row.warehouse_name} · WB {row.wb_supply_id || 'ID не привязан'}</span>
+                        <PickerGtinLines gtins={gtins} />
+                      </span>
+                    </button>
+                    )
+                  })}
+                </>}
+                {sourceType === 'fbs' && <>
+                  {visibleFbs.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">{fbsSources.length === 0 ? 'Нет поставок FBS.' : 'Ничего не найдено'}</p>}
+                  {visibleFbs.map((row) => {
+                    const gtins = fbsGtinMap[row.wb_supply_id] ?? []
+                    return (
+                    <button key={row.wb_supply_id} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setSourceId(row.wb_supply_id)} className="flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left last:border-0 hover:bg-slate-50">
+                      <PickerPhotos gtins={gtins} faces={linkFaces} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-slate-800">{row.wb_supply_id}</span>
+                        <span className="block truncate text-xs text-slate-400">{row.name || 'без названия'} · {row.destination_name || 'склад не указан'} · {row.done ? 'закрыта' : 'открыта'}</span>
+                        <PickerGtinLines gtins={gtins} />
+                      </span>
+                    </button>
+                    )
+                  })}
+                </>}
+              </div>
+          </div>
+        </div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
+          {sourceType === 'operations' && selectedOperations.length === 0 && <p className="text-sm text-slate-400">Выбранные операции появятся здесь</p>}
+          {sourceType !== 'operations' && !sourceId && <p className="text-sm text-slate-400">Выбранная поставка появится здесь</p>}
+          <div className="space-y-3">
+            {sourceType === 'operations' && selectedOperations.map((operation) => {
+              const gtins = operationGtinList(operation)
+              return (
+              <section key={operation.operation_id} className="rounded-2xl border border-slate-200 p-3">
+                <div className="flex items-start gap-3">
+                  <PickerPhotos gtins={gtins} faces={linkFaces} large />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-800">{operation.product_group_name || operation.extension || 'Группа не найдена'}</p>
+                    <p className="truncate text-xs text-slate-400"><span className="font-semibold text-slate-800">{operation.code_count} КИЗ</span>{operation.created_at ? <> · <span className="font-semibold text-slate-800">{displayDate(operation.created_at)}</span></> : null}</p>
+                    <p className="truncate font-mono text-[10px] text-slate-400">{operation.operation_id}</p>
+                    <PickerGtinLines gtins={gtins} />
+                  </div>
+                  <button type="button" aria-label="Убрать операцию" onClick={() => setOperationIds((current) => current.filter((id) => id !== operation.operation_id))} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                  </button>
+                </div>
+              </section>
+              )
+            })}
+            {sourceType === 'fbo' && selectedFbo && (
+              <section className="rounded-2xl border border-slate-200 p-3">
+                <div className="flex items-start gap-3">
+                  <PickerPhotos gtins={fboGtinMap[selectedFbo.id] ?? []} faces={linkFaces} large />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-800">Партия {selectedFbo.batch_short_id ?? selectedFbo.batch_name} · поставка {selectedFbo.supply_number}</p>
+                    <p className="truncate text-xs text-slate-400">{selectedFbo.warehouse_name} · WB {selectedFbo.wb_supply_id || 'ID не привязан'}</p>
+                    <PickerGtinLines gtins={fboGtinMap[selectedFbo.id] ?? []} />
+                  </div>
+                  <button type="button" aria-label="Убрать поставку" onClick={() => setSourceId('')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                  </button>
+                </div>
+              </section>
+            )}
+            {sourceType === 'fbs' && selectedFbs && (
+              <section className="rounded-2xl border border-slate-200 p-3">
+                <div className="flex items-start gap-3">
+                  <PickerPhotos gtins={fbsGtinMap[selectedFbs.wb_supply_id] ?? []} faces={linkFaces} large />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-800">{selectedFbs.wb_supply_id}</p>
+                    <p className="truncate text-xs text-slate-400">{selectedFbs.name || 'без названия'} · {selectedFbs.destination_name || 'склад не указан'} · {selectedFbs.done ? 'закрыта' : 'открыта'}</p>
+                    <PickerGtinLines gtins={fbsGtinMap[selectedFbs.wb_supply_id] ?? []} />
+                  </div>
+                  <button type="button" aria-label="Убрать поставку" onClick={() => setSourceId('')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+      </div>
+    </Modal>
     {reviewIds.length > 0 && selected && reviewIds.includes(selected.id) && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4">
       <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
         <div className="flex items-start justify-between gap-3">

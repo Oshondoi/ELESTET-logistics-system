@@ -104,6 +104,19 @@ begin
     where codes.store_id = p_store_id
       and nullif(btrim(codes.operation_id), '') is not null
       and nullif(btrim(codes.code), '') is not null
+      and exists (
+        select 1
+        from public.teksher_codes applied
+        where applied.store_id = codes.store_id
+          and upper(btrim(coalesce(applied.status, ''))) = 'APPLIED'
+          and (
+            (
+              regexp_replace(coalesce(applied.gtin, ''), '\D', '', 'g') = regexp_replace(coalesce(codes.gtin, ''), '\D', '', 'g')
+              and btrim(coalesce(applied.serial_number, '')) = btrim(codes.serial)
+            )
+            or public.normalize_fbs_kiz(coalesce(applied.code, '')) = public.normalize_fbs_kiz(codes.code)
+          )
+      )
     group by codes.operation_id, emission.extension, emission.product_group_name,
              op.group_alias, op.group_name, op.operation_type, op.created_at, op.gtin
     order by op.created_at desc nulls last
@@ -160,9 +173,22 @@ begin
   from public.kiz_print_codes codes
   where codes.store_id = p_store_id
     and codes.operation_id = any(p_operation_ids)
-    and nullif(btrim(codes.code), '') is not null;
+    and nullif(btrim(codes.code), '') is not null
+    and exists (
+      select 1
+      from public.teksher_codes applied
+      where applied.store_id = codes.store_id
+        and upper(btrim(coalesce(applied.status, ''))) = 'APPLIED'
+        and (
+          (
+            regexp_replace(coalesce(applied.gtin, ''), '\D', '', 'g') = regexp_replace(coalesce(codes.gtin, ''), '\D', '', 'g')
+            and btrim(coalesce(applied.serial_number, '')) = btrim(codes.serial)
+          )
+          or public.normalize_fbs_kiz(coalesce(applied.code, '')) = public.normalize_fbs_kiz(codes.code)
+        )
+    );
   if v_seen = 0 then
-    raise exception 'В выбранных операциях нет сохранённых КИЗ. Сначала сохраните печатный CSV на вкладке операций';
+    raise exception 'В выбранных операциях нет КИЗов в статусе «Нанесен». Заказ на эмиссию без нанесения сюда не берётся';
   end if;
 
   create temp table _op_kiz (
@@ -254,6 +280,19 @@ begin
   where codes.store_id = p_store_id
     and codes.operation_id = any(p_operation_ids)
     and public.is_valid_fbs_kiz(codes.code)
+    and exists (
+      select 1
+      from public.teksher_codes applied
+      where applied.store_id = codes.store_id
+        and upper(btrim(coalesce(applied.status, ''))) = 'APPLIED'
+        and (
+          (
+            regexp_replace(coalesce(applied.gtin, ''), '\D', '', 'g') = regexp_replace(coalesce(codes.gtin, ''), '\D', '', 'g')
+            and btrim(coalesce(applied.serial_number, '')) = btrim(codes.serial)
+          )
+          or public.normalize_fbs_kiz(coalesce(applied.code, '')) = public.normalize_fbs_kiz(codes.code)
+        )
+    )
     and not exists (
       select 1
       from public.transgran_items item
