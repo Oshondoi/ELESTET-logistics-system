@@ -38,7 +38,8 @@ export function KizOperationPrint({
   const menuRef = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<{ top: number; left: number } | null>(null)
-  const [choice, setChoice] = useState<{ kind: 'kiz' | 'combined'; codes: PrintCode[]; options: LabelTemplate[] } | null>(null)
+  const [choice, setChoice] = useState<{ kind: 'kiz' | 'combined'; codes: PrintCode[]; options: LabelTemplate[]; ready: boolean } | null>(null)
+  const choiceTicket = useRef(0)
 
   const openMenu = () => {
     const rect = buttonRef.current?.getBoundingClientRect()
@@ -103,41 +104,61 @@ export function KizOperationPrint({
       : 'Лист открыт в новой вкладке.')
   }
 
-  const run = async (kind: PrintKind) => {
+  const run = (kind: PrintKind) => {
     if (busy) return
     setMenu(null)
-    const preview = kind === 'csv' ? null : window.open('', '_blank')
+    if (kind === 'csv') {
+      void exportCsv()
+      return
+    }
+    const ticket = choiceTicket.current + 1
+    choiceTicket.current = ticket
+    setChoice({ kind, codes: [], options: [], ready: false })
+    void loadChoice(kind, ticket)
+  }
+
+  const exportCsv = async () => {
     setBusy(true)
     try {
       const codes = await resolvePrintCodes(storeId, operationId, expectedCount)
       if (codes.length === 0) {
-        preview?.close()
         onError('В этой операции нет кодов для печати.')
         return
       }
-      if (kind === 'csv') {
-        downloadKizCsv(codes, operationId)
-        onDone(`CSV: ${codes.length} кодов. Не открывайте файл в Excel.`)
-        return
-      }
-      const templates = accountId ? await fetchLabelTemplates(accountId) : []
-      const options = templates.filter((item) => item.mode === kind)
-      if (options.length > 0) {
-        preview?.close()
-        setChoice({ kind, codes, options })
-        return
-      }
-      await printSheets(kind, codes, null, preview)
+      downloadKizCsv(codes, operationId)
+      onDone(`CSV: ${codes.length} кодов. Не открывайте файл в Excel.`)
     } catch (reason) {
-      preview?.close()
       onError(reason instanceof Error ? reason.message : 'Не удалось подготовить печать.')
     } finally {
       setBusy(false)
     }
   }
 
+  const loadChoice = async (kind: 'kiz' | 'combined', ticket: number) => {
+    setBusy(true)
+    try {
+      const [codes, templates] = await Promise.all([
+        resolvePrintCodes(storeId, operationId, expectedCount),
+        accountId ? fetchLabelTemplates(accountId) : Promise.resolve([] as LabelTemplate[]),
+      ])
+      if (choiceTicket.current !== ticket) return
+      if (codes.length === 0) {
+        setChoice(null)
+        onError('В этой операции нет кодов для печати.')
+        return
+      }
+      setChoice({ kind, codes, options: templates.filter((item) => item.mode === kind), ready: true })
+    } catch (reason) {
+      if (choiceTicket.current !== ticket) return
+      setChoice(null)
+      onError(reason instanceof Error ? reason.message : 'Не удалось подготовить печать.')
+    } finally {
+      if (choiceTicket.current === ticket) setBusy(false)
+    }
+  }
+
   const choose = async (template: LabelTemplate | null) => {
-    if (!choice) return
+    if (!choice?.ready) return
     const current = choice
     const preview = window.open('', '_blank')
     setChoice(null)
@@ -193,12 +214,13 @@ export function KizOperationPrint({
           <div className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-xl">
             <p className="text-sm font-semibold text-slate-900">Шаблоны для печати</p>
             <div className="mt-3 flex flex-col gap-1">
-              <button type="button" onClick={() => void choose(null)} className="rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-50">Системный</button>
+              <button type="button" disabled={!choice.ready} onClick={() => void choose(null)} className="rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-40">Системный</button>
               {choice.options.map((template) => (
-                <button key={template.id} type="button" onClick={() => void choose(template)} className="rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-50">{template.name}</button>
+                <button key={template.id} type="button" disabled={!choice.ready} onClick={() => void choose(template)} className="rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-40">{template.name}</button>
               ))}
+              {!choice.ready && <p className="px-3 py-2 text-xs text-slate-400">Загрузка шаблонов…</p>}
             </div>
-            <button type="button" onClick={() => setChoice(null)} className="mt-3 text-sm text-slate-500">Отмена</button>
+            <button type="button" onClick={() => { choiceTicket.current += 1; setChoice(null); setBusy(false) }} className="mt-3 text-sm text-slate-500">Отмена</button>
           </div>
         </div>
       )}
