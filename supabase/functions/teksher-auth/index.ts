@@ -1219,13 +1219,16 @@ Deno.serve(async (req: Request) => {
   }
 
   // ── action: operation_ready ─────────────────────────────────────────────────
+  // Same check as the print-and-apply download. The order API's `{ready}`
+  // field answers a different question and hid the button on a fresh emission.
   if (action === 'operation_ready') {
-    const orderId = body.orderId as string
+    const orderId = firstText(body.orderId)
     if (!orderId) return err('orderId обязателен')
-    const r = await fetch(`${ORDER_BASE}/operations/${orderId}/ready`, { headers: { Authorization: `Bearer ${token}` } })
-    if (!r.ok) return ok({ ready: false })
-    const d = await r.json() as Record<string, unknown>
-    return ok({ ready: Boolean(d.ready) })
+    try {
+      return ok({ ready: await emissionAwaitingApply(token, orderId) })
+    } catch (reason) {
+      return err(reason instanceof Error ? reason.message : 'Не удалось проверить заказ в Teksher.')
+    }
   }
 
   // ── action: resolve_emission_product ──────────────────────────────────────
