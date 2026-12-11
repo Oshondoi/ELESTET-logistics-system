@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import type { FulfillmentSupplyWithBoxes } from '../../types'
 import {
+  BARCODE_EXPORT_STORAGE_KEY,
+  getStoredBarcodeExportColumns,
+} from '../../lib/fulfillmentBarcodeExport'
+import {
   BARCODE_EXPORT_COLUMNS,
   BOX_EXPORT_OPTIONAL_COLUMNS,
   BOX_EXPORT_STORAGE_KEY,
@@ -30,17 +34,30 @@ const LockIcon = () => (
 export function FulfillmentSupplyExcelExport({ supply, onDownloadSystem, onDownloadWb }: Props) {
   const [barcodeSource, setBarcodeSource] = useState<'system' | 'wb'>('system')
   const [mode, setMode] = useState<FulfillmentExcelMode>('boxes')
-  const [selectedColumns, setSelectedColumns] = useState<OptionalBoxExportColumnKey[]>(getStoredBoxExportColumns)
+  const [boxColumns, setBoxColumns] = useState<OptionalBoxExportColumnKey[]>(getStoredBoxExportColumns)
+  const [barcodeColumns, setBarcodeColumns] = useState<OptionalBoxExportColumnKey[]>(getStoredBarcodeExportColumns)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const wbAvailable = hasCompleteWbBoxCodes(supply.boxes)
+  const selectedColumns = mode === 'barcodes' ? barcodeColumns : boxColumns
 
   const toggleColumn = (key: OptionalBoxExportColumnKey) => {
-    setSelectedColumns((current) => {
-      const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key]
-      localStorage.setItem(BOX_EXPORT_STORAGE_KEY, JSON.stringify(next))
-      return next
-    })
+    const update = (current: OptionalBoxExportColumnKey[]) => (
+      current.includes(key) ? current.filter((item) => item !== key) : [...current, key]
+    )
+    if (mode === 'barcodes') {
+      setBarcodeColumns((current) => {
+        const next = update(current)
+        localStorage.setItem(BARCODE_EXPORT_STORAGE_KEY, JSON.stringify(next))
+        return next
+      })
+    } else {
+      setBoxColumns((current) => {
+        const next = update(current)
+        localStorage.setItem(BOX_EXPORT_STORAGE_KEY, JSON.stringify(next))
+        return next
+      })
+    }
     setError(null)
   }
 
@@ -146,6 +163,7 @@ export function FulfillmentSupplyExcelExport({ supply, onDownloadSystem, onDownl
           </div>
         )}
 
+        {barcodeSource === 'system' && mode === 'barcodes' && BOX_EXPORT_OPTIONAL_COLUMNS.map(renderColumn)}
         {barcodeSource === 'system' && trailingSystemColumns.map(renderColumn)}
 
         {barcodeSource === 'wb' && (

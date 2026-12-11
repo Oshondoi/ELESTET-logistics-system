@@ -187,6 +187,11 @@ import {
   type OptionalBoxExportColumnKey,
 } from "../lib/fulfillmentBoxExportConfig";
 import {
+  BARCODE_EXPORT_STORAGE_KEY,
+  buildBarcodeExportRows,
+  getStoredBarcodeExportColumns,
+} from "../lib/fulfillmentBarcodeExport";
+import {
   buildFulfillmentBoxInfoPdf,
   type FulfillmentBoxContentsFormat,
   type FulfillmentBoxContentsOrientation,
@@ -394,43 +399,17 @@ const getEnabledStages = (batch: FulfillmentBatch): FulfillmentStage[] => {
 const sumField = (items: FulfillmentItem[], field: keyof FulfillmentItem) =>
   items.reduce((sum, i) => sum + ((i[field] as number | null) ?? 0), 0);
 
-const buildBarcodeExportRows = (
-  boxRows: (string | number)[][],
-): (string | number)[][] => {
-  const headers = boxRows[0] ?? [];
-  const barcodeIndex = headers.indexOf("Баркод товара");
-  const quantityIndex = headers.indexOf("Кол-во товаров");
-  if (barcodeIndex < 0 || quantityIndex < 0)
-    throw new Error("В выгрузке отсутствуют баркод или количество");
-
-  const aggregated = new Map<string, number>();
-
-  boxRows.slice(1).forEach((row) => {
-    const barcode = String(row[barcodeIndex] ?? "").trim();
-    if (!barcode) return;
-    aggregated.set(
-      barcode,
-      (aggregated.get(barcode) ?? 0) + Number(row[quantityIndex] ?? 0),
-    );
-  });
-
-  return [
-    ["Баркод", "Количество"],
-    ...Array.from(aggregated.entries()).map(([barcode, quantity]) => [
-      barcode,
-      quantity,
-    ]),
-  ];
-};
-
 const createBoxExportWorkbook = async (
   data: (string | number)[][],
   mode: FulfillmentExcelMode,
+  sellerByBarcode?: ReadonlyMap<string, string>,
 ) => {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
   if (mode === "barcodes" || mode === "both") {
-    const barcodeSheet = XLSX.utils.aoa_to_sheet(buildBarcodeExportRows(data));
+    const barcodeSheet = XLSX.utils.aoa_to_sheet(
+      buildBarcodeExportRows(data, sellerByBarcode),
+    );
     applyExcelWorksheetStandards(XLSX.utils, barcodeSheet);
     XLSX.utils.book_append_sheet(wb, barcodeSheet, "По баркодам");
   }
@@ -446,8 +425,13 @@ const writeBoxExportWorkbook = async (
   data: (string | number)[][],
   filename: string,
   mode: FulfillmentExcelMode,
+  sellerByBarcode?: ReadonlyMap<string, string>,
 ) => {
-  const { XLSX, wb } = await createBoxExportWorkbook(data, mode);
+  const { XLSX, wb } = await createBoxExportWorkbook(
+    data,
+    mode,
+    sellerByBarcode,
+  );
   XLSX.writeFile(wb, filename);
 };
 
@@ -460,6 +444,7 @@ const buildBoxExportRows = async ({
   batchItems,
   boxes,
   optionalColumnKeys,
+  sellerByBarcode,
 }: {
   accountId: string;
   accountShortId: number | null;
@@ -469,6 +454,7 @@ const buildBoxExportRows = async ({
   batchItems: FulfillmentItem[];
   boxes: FulfillmentSupplyWithBoxes["boxes"];
   optionalColumnKeys: OptionalBoxExportColumnKey[];
+  sellerByBarcode?: Map<string, string>;
 }): Promise<(string | number)[][]> => {
   if (accountShortId == null || batchShortId == null || supplyNumber == null) {
     throw new Error(
@@ -488,7 +474,7 @@ const buildBoxExportRows = async ({
       selectedOptional.has(column.key as OptionalBoxExportColumnKey),
   );
   const productInfoMap =
-    optionalColumnKeys.length > 0
+    optionalColumnKeys.length > 0 || sellerByBarcode
       ? await fetchProductInfoByBarcodes(accountId, storeId, barcodes)
       : {};
   const batchItemsById = new Map(batchItems.map((item) => [item.id, item]));
@@ -526,6 +512,16 @@ const buildBoxExportRows = async ({
         color: info?.color ?? batchItem?.color ?? "",
         size: info?.size ?? batchItem?.size ?? "",
       };
+      if (sellerByBarcode) {
+        const barcodeKey = item.barcode.trim();
+        if (barcodeKey) {
+          const article = String(values.sellerArticle ?? "").trim();
+          const previous = sellerByBarcode.get(barcodeKey);
+          if (previous == null || previous === "") {
+            sellerByBarcode.set(barcodeKey, article);
+          }
+        }
+      }
       data.push(selectedColumns.map((column) => values[column.key]));
     });
   });
@@ -1819,6 +1815,8 @@ const BatchDetailModal = ({
     boxExportSelectedOptionalColumns,
     setBoxExportSelectedOptionalColumns,
   ] = useState<OptionalBoxExportColumnKey[]>(getStoredBoxExportColumns);
+  const [barcodeExportSelectedColumns, setBarcodeExportSelectedColumns] =
+    useState<OptionalBoxExportColumnKey[]>(getStoredBarcodeExportColumns);
   const [boxExportDialog, setBoxExportDialog] = useState<{
     supplyId: string;
     boxId?: string;
@@ -1958,6 +1956,13 @@ const BatchDetailModal = ({
       JSON.stringify(boxExportSelectedOptionalColumns),
     );
   }, [boxExportSelectedOptionalColumns]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      BARCODE_EXPORT_STORAGE_KEY,
+      JSON.stringify(barcodeExportSelectedColumns),
+    );
+  }, [barcodeExportSelectedColumns]);
   // Тип тарифа логистики для каждой поставки (переопределение, NULL = наследует от партии)
   const [supplyTariffTypeMap, setSupplyTariffTypeMap] = useState<
     Record<string, "per_box" | "per_kg" | null>
@@ -2108,6 +2113,7 @@ const BatchDetailModal = ({
     supply: FulfillmentSupplyWithBoxes,
     boxes: FulfillmentSupplyWithBoxes["boxes"],
     optionalColumnKeys: OptionalBoxExportColumnKey[],
+    sellerByBarcode?: Map<string, string>,
   ) =>
     buildBoxExportRows({
       accountId,
@@ -2118,6 +2124,7 @@ const BatchDetailModal = ({
       batchItems: items,
       boxes,
       optionalColumnKeys,
+      sellerByBarcode,
     });
 
   const downloadSupplyBoxesExcel = async (
@@ -2125,12 +2132,20 @@ const BatchDetailModal = ({
     optionalColumnKeys: OptionalBoxExportColumnKey[],
     mode: FulfillmentExcelMode,
   ) => {
+    const sellerByBarcode =
+      mode === "boxes" ? undefined : new Map<string, string>();
     const data = await buildBoxesExportData(
       supply,
       supply.boxes,
       optionalColumnKeys,
+      sellerByBarcode,
     );
-    await writeBoxExportWorkbook(data, boxExportFilename(supply, mode), mode);
+    await writeBoxExportWorkbook(
+      data,
+      boxExportFilename(supply, mode),
+      mode,
+      sellerByBarcode,
+    );
   };
 
   const downloadSingleBoxExcel = async (
@@ -2139,11 +2154,19 @@ const BatchDetailModal = ({
     optionalColumnKeys: OptionalBoxExportColumnKey[],
     mode: FulfillmentExcelMode,
   ) => {
-    const data = await buildBoxesExportData(supply, [box], optionalColumnKeys);
+    const sellerByBarcode =
+      mode === "boxes" ? undefined : new Map<string, string>();
+    const data = await buildBoxesExportData(
+      supply,
+      [box],
+      optionalColumnKeys,
+      sellerByBarcode,
+    );
     await writeBoxExportWorkbook(
       data,
       boxExportFilename(supply, mode, box.box_number),
       mode,
+      sellerByBarcode,
     );
   };
 
@@ -13136,6 +13159,11 @@ const BatchDetailModal = ({
                                 type="button"
                                 disabled={isExportingBoxesExcel}
                                 onClick={() => {
+                                  if (mode === "barcodes") {
+                                    setBarcodeExportSelectedColumns(
+                                      getStoredBarcodeExportColumns(),
+                                    );
+                                  }
                                   setBoxExportMode(mode);
                                   setBoxExportError(null);
                                 }}
@@ -13148,12 +13176,19 @@ const BatchDetailModal = ({
 
                           <div className="space-y-1.5">
                             {(boxExportMode === "barcodes"
-                              ? BARCODE_EXPORT_COLUMNS
+                              ? [
+                                  ...BARCODE_EXPORT_COLUMNS,
+                                  ...BOX_EXPORT_OPTIONAL_COLUMNS,
+                                ]
                               : BOX_EXPORT_PICKER_COLUMNS
                             ).map((column) => {
+                              const selectedOptional =
+                                boxExportMode === "barcodes"
+                                  ? barcodeExportSelectedColumns
+                                  : boxExportSelectedOptionalColumns;
                               const selected =
                                 column.required ||
-                                boxExportSelectedOptionalColumns.includes(
+                                selectedOptional.includes(
                                   column.key as OptionalBoxExportColumnKey,
                                 );
                               if (column.required) {
@@ -13191,14 +13226,21 @@ const BatchDetailModal = ({
                                   onClick={() => {
                                     const key =
                                       column.key as OptionalBoxExportColumnKey;
-                                    setBoxExportSelectedOptionalColumns(
-                                      (prev) =>
-                                        prev.includes(key)
-                                          ? prev.filter(
-                                              (candidate) => candidate !== key,
-                                            )
-                                          : [...prev, key],
-                                    );
+                                    const update = (
+                                      prev: OptionalBoxExportColumnKey[],
+                                    ) =>
+                                      prev.includes(key)
+                                        ? prev.filter(
+                                            (candidate) => candidate !== key,
+                                          )
+                                        : [...prev, key];
+                                    if (boxExportMode === "barcodes") {
+                                      setBarcodeExportSelectedColumns(update);
+                                    } else {
+                                      setBoxExportSelectedOptionalColumns(
+                                        update,
+                                      );
+                                    }
                                     setBoxExportError(null);
                                   }}
                                   className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -13250,17 +13292,21 @@ const BatchDetailModal = ({
                                 setIsExportingBoxesExcel(true);
                                 setBoxExportError(null);
                                 try {
+                                  const optionalColumns =
+                                    boxExportMode === "barcodes"
+                                      ? barcodeExportSelectedColumns
+                                      : boxExportSelectedOptionalColumns;
                                   if (box) {
                                     await downloadSingleBoxExcel(
                                       supply,
                                       box,
-                                      boxExportSelectedOptionalColumns,
+                                      optionalColumns,
                                       boxExportMode,
                                     );
                                   } else {
                                     await downloadSupplyBoxesExcel(
                                       supply,
-                                      boxExportSelectedOptionalColumns,
+                                      optionalColumns,
                                       boxExportMode,
                                     );
                                   }
@@ -21331,6 +21377,9 @@ export const FulfillmentPage = ({
   const [batchExportSelectedColumns, setBatchExportSelectedColumns] = useState<
     OptionalBoxExportColumnKey[]
   >(getStoredBoxExportColumns);
+  const [barcodeBatchExportColumns, setBarcodeBatchExportColumns] = useState<
+    OptionalBoxExportColumnKey[]
+  >(getStoredBarcodeExportColumns);
   const [batchExportMode, setBatchExportMode] =
     useState<FulfillmentExcelMode>("boxes");
   const [isExportingBatchBoxes, setIsExportingBatchBoxes] = useState(false);
@@ -21361,6 +21410,13 @@ export const FulfillmentPage = ({
       JSON.stringify(batchExportSelectedColumns),
     );
   }, [batchExportSelectedColumns]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      BARCODE_EXPORT_STORAGE_KEY,
+      JSON.stringify(barcodeBatchExportColumns),
+    );
+  }, [barcodeBatchExportColumns]);
 
   const load = useCallback(async () => {
     if (!accountId) return;
@@ -21560,7 +21616,10 @@ export const FulfillmentPage = ({
   };
 
   const handleDownloadBatchBoxes = async (
-    selectedColumns: OptionalBoxExportColumnKey[] = batchExportSelectedColumns,
+    selectedColumns: OptionalBoxExportColumnKey[] = batchExportMode ===
+    "barcodes"
+      ? barcodeBatchExportColumns
+      : batchExportSelectedColumns,
     selectedMode: FulfillmentExcelMode = batchExportMode,
   ) => {
     if (!batchExportTarget || isExportingBatchBoxes) return;
@@ -21569,6 +21628,8 @@ export const FulfillmentPage = ({
     try {
       const { batch, supplies, archiveMode } = batchExportTarget;
       const store = stores.find((candidate) => candidate.id === batch.store_id);
+      const sellerByBarcode =
+        selectedMode === "boxes" ? undefined : new Map<string, string>();
       if (supplies.length === 1) {
         const supply = supplies[0];
         const data = await buildBoxExportRows({
@@ -21580,6 +21641,7 @@ export const FulfillmentPage = ({
           batchItems: batch.items,
           boxes: supply.boxes,
           optionalColumnKeys: selectedColumns,
+          sellerByBarcode,
         });
         await writeBoxExportWorkbook(
           data,
@@ -21591,6 +21653,7 @@ export const FulfillmentPage = ({
             mode: selectedMode,
           }),
           selectedMode,
+          sellerByBarcode,
         );
       } else {
         const supplyData = await Promise.all(
@@ -21605,6 +21668,7 @@ export const FulfillmentPage = ({
               batchItems: batch.items,
               boxes: supply.boxes,
               optionalColumnKeys: selectedColumns,
+              sellerByBarcode,
             }),
           })),
         );
@@ -21631,6 +21695,7 @@ export const FulfillmentPage = ({
             exportMode: selectedMode,
           }),
           selectedMode,
+          sellerByBarcode,
         );
       }
       setBatchExportTarget(null);
@@ -22299,6 +22364,11 @@ export const FulfillmentPage = ({
                             type="button"
                             disabled={isExportingBatchBoxes}
                             onClick={() => {
+                              if (mode === "barcodes") {
+                                setBarcodeBatchExportColumns(
+                                  getStoredBarcodeExportColumns(),
+                                );
+                              }
                               setBatchExportMode(mode);
                               setBatchExportError(null);
                             }}
@@ -22310,12 +22380,19 @@ export const FulfillmentPage = ({
                       </div>
                       <div className="space-y-1.5">
                         {(batchExportMode === "barcodes"
-                          ? BARCODE_EXPORT_COLUMNS
+                          ? [
+                              ...BARCODE_EXPORT_COLUMNS,
+                              ...BOX_EXPORT_OPTIONAL_COLUMNS,
+                            ]
                           : BOX_EXPORT_PICKER_COLUMNS
                         ).map((column) => {
+                          const selectedOptional =
+                            batchExportMode === "barcodes"
+                              ? barcodeBatchExportColumns
+                              : batchExportSelectedColumns;
                           const selected =
                             column.required ||
-                            batchExportSelectedColumns.includes(
+                            selectedOptional.includes(
                               column.key as OptionalBoxExportColumnKey,
                             );
                           if (column.required) {
@@ -22352,11 +22429,17 @@ export const FulfillmentPage = ({
                               type="button"
                               disabled={isExportingBatchBoxes}
                               onClick={() => {
-                                setBatchExportSelectedColumns((previous) =>
+                                const update = (
+                                  previous: OptionalBoxExportColumnKey[],
+                                ) =>
                                   selected
                                     ? previous.filter((item) => item !== key)
-                                    : [...previous, key],
-                                );
+                                    : [...previous, key];
+                                if (batchExportMode === "barcodes") {
+                                  setBarcodeBatchExportColumns(update);
+                                } else {
+                                  setBatchExportSelectedColumns(update);
+                                }
                                 setBatchExportError(null);
                               }}
                               className={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-blue-200 bg-blue-50 text-blue-700 hover:border-blue-300 hover:bg-blue-100/70" : "border-slate-200 bg-white text-slate-400 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600"}`}
