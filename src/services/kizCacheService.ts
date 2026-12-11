@@ -381,7 +381,9 @@ export async function fetchOperationReady(storeId: string, orderId: string): Pro
     action: 'operation_ready',
     orderId,
   })
-  return payload.ready === true
+  if (payload.ready === true) return true
+  if (payload.ready === false) return false
+  throw new Error('Teksher не ответил, ждёт ли заказ нанесение.')
 }
 
 async function printAccountId(storeId: string): Promise<string> {

@@ -365,19 +365,35 @@ async function emissionAwaitingApply(token: string, operationId: string): Promis
   if (!response.ok) throw new Error(applyCheckFailed)
   const text = (await response.text()).trim()
   if (text === 'true') return true
-  if (!text || text === 'false' || text === 'null') return false
+  if (text === 'false') return false
+  const flag = explicitReadyFlag(text)
+  if (flag === null) throw new Error(applyCheckFailed)
+  return flag
+}
+
+function explicitReadyFlag(text: string): boolean | null {
+  let parsed: unknown
   try {
-    const parsed = JSON.parse(text) as unknown
-    if (parsed === true) return true
-    if (!parsed || typeof parsed !== 'object') return false
-    const row = parsed as Record<string, unknown>
-    if ('ready' in row) return row.ready === true
-    if (row.data === true) return true
-    if (row.data && typeof row.data === 'object' && 'ready' in (row.data as Record<string, unknown>)) {
-      return (row.data as Record<string, unknown>).ready === true
-    }
-  } catch { /* the ready body is not JSON */ }
-  return false
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (parsed === true) return true
+  if (parsed === false) return false
+  if (!parsed || typeof parsed !== 'object') return null
+  const row = parsed as Record<string, unknown>
+  if ('ready' in row) {
+    if (row.ready === true) return true
+    if (row.ready === false) return false
+  }
+  if (row.data === true) return true
+  if (row.data === false) return false
+  if (row.data && typeof row.data === 'object' && 'ready' in (row.data as Record<string, unknown>)) {
+    const nested = (row.data as Record<string, unknown>).ready
+    if (nested === true) return true
+    if (nested === false) return false
+  }
+  return null
 }
 
 function createdOperationId(payload: Record<string, unknown>): string {

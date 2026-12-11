@@ -9,7 +9,7 @@ import { KizLinkCard } from '../components/kiz/KizLinkCard'
 import { KizOperationPrint } from '../components/kiz/KizOperationPrint'
 import { operationCanPrint, operationIsEmission, operationIsMarking, TEKSHER_STATUS_FILTERS, TEKSHER_TYPE_FILTERS, teksherStatusClass, teksherStatusLabel, teksherTypeLabel } from '../lib/teksherLabels'
 import { parsePrintFileBytes } from '../lib/kizPrintFile'
-import { fetchCachedCodes, fetchCachedOperations, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
+import { fetchCachedCodes, fetchCachedOperations, fetchOperationReady, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
 import { fetchFilteredCatalogGtins, fetchGtinLinkFaces, fetchTeksherCatalog, refreshGtinCardsInBatches, syncStoreTeksherCatalog } from '../services/kizLinkService'
 import { KizSelectiveRefreshModal } from '../components/kiz/KizSelectiveRefreshModal'
 import { PhotoThumb } from '../components/ui/PhotoThumb'
@@ -467,6 +467,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const [applyConfirmOpen, setApplyConfirmOpen] = useState(false)
   const applyConfirmRef = useRef<((agreed: boolean) => void) | null>(null)
   const [printOperationIds, setPrintOperationIds] = useState<Set<string>>(new Set())
+  const [emissionAwaiting, setEmissionAwaiting] = useState<Record<string, boolean>>({})
   const [printGtins, setPrintGtins] = useState<Record<string, string[]>>({})
   const printFileRef = useRef<HTMLInputElement>(null)
   const [listSyncNote, setListSyncNote] = useState('')
@@ -723,6 +724,43 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
       .catch(() => {
         if (!cancel) setPrintGtins({})
       })
+    return () => { cancel = true }
+  }, [tab, activeStore?.id, operations])
+
+  const readEmissionAwaiting = useCallback(async (storeId: string, operationId: string) => {
+    try {
+      const waiting = await fetchOperationReady(storeId, operationId)
+      setEmissionAwaiting((current) => ({ ...current, [operationId]: waiting }))
+    } catch {
+      // Ошибка проверки не означает, что нанесение уже принято.
+    }
+  }, [])
+
+  useEffect(() => {
+    if (tab !== 'operations' || !activeStore?.id) return
+    const ids = operations
+      .filter((op) => operationIsEmission(op.operationType ?? op.type))
+      .map((op) => String(op.operationId ?? op.id))
+    if (ids.length === 0) return
+    let cancel = false
+    const storeId = activeStore.id
+    void Promise.all(ids.map(async (id) => {
+      try {
+        return [id, await fetchOperationReady(storeId, id)] as const
+      } catch {
+        return [id, null] as const
+      }
+    })).then((pairs) => {
+      if (cancel) return
+      setEmissionAwaiting((current) => {
+        const next = { ...current }
+        for (const [id, waiting] of pairs) {
+          if (waiting === null) continue
+          next[id] = waiting
+        }
+        return next
+      })
+    })
     return () => { cancel = true }
   }, [tab, activeStore?.id, operations])
 
@@ -1004,6 +1042,11 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
       const detail = reason instanceof Error ? reason.message : 'Не удалось забрать CSV.'
       showAction('err', appliedSent ? `Нанесение уже отправлено. ${detail}` : detail)
     } finally {
+      const storeId = activeStore?.id
+      const clicked = operations.find((op) => String(op.operationId ?? op.id) === operationId)
+      if (storeId && clicked && operationIsEmission(clicked.operationType ?? clicked.type)) {
+        await readEmissionAwaiting(storeId, operationId)
+      }
       setCaptureOperationId(null)
     }
   }
@@ -1867,6 +1910,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                           const hasPrintCode = printOperationIds.has(opId)
                           const showFullCode = hasPrintCode && !emission
                           const showApply = emission && canManage
+                          const awaitingApply = emissionAwaiting[opId]
                           const nestedGtin = typeof op.product?.gtin === 'string' ? op.product.gtin : ''
                           const storedGtin = (op.gtin || nestedGtin).trim()
                           const gtins = storedGtin ? [storedGtin] : (printGtins[opId] ?? [])
@@ -1927,14 +1971,23 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                                     </>
                                   )}
                                   {activeStore?.id && showApply && (
-                                    <button
-                                      type="button"
-                                      disabled={captureOperationId !== null}
-                                      onClick={() => void capturePrintFile(opId)}
-                                      className="text-xs font-medium text-blue-600 hover:underline disabled:text-slate-300"
-                                    >
-                                      {captureOperationId === opId ? 'Печатаем и наносим…' : 'Печать и нанесение'}
-                                    </button>
+                                    <>
+                                      {awaitingApply === true && (
+                                        <span className="text-[11px] font-medium text-amber-700">Ждёт нанесение</span>
+                                      )}
+                                      {awaitingApply === false && (
+                                        <span className="text-[11px] font-medium text-slate-500">Нанесение есть</span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={captureOperationId !== null || awaitingApply === false}
+                                        title={awaitingApply === false ? 'Нанесение уже принято Teksher' : undefined}
+                                        onClick={() => void capturePrintFile(opId)}
+                                        className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-slate-300 disabled:no-underline"
+                                      >
+                                        {captureOperationId === opId ? 'Печатаем и наносим…' : 'Печать и нанесение'}
+                                      </button>
+                                    </>
                                   )}
                                 </div>
                               </td>
