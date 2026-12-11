@@ -9,7 +9,7 @@ import { KizLinkCard } from '../components/kiz/KizLinkCard'
 import { KizOperationPrint } from '../components/kiz/KizOperationPrint'
 import { operationCanPrint, operationIsEmission, operationIsMarking, TEKSHER_STATUS_FILTERS, TEKSHER_TYPE_FILTERS, teksherStatusClass, teksherStatusLabel, teksherTypeLabel } from '../lib/teksherLabels'
 import { parsePrintFileBytes } from '../lib/kizPrintFile'
-import { fetchCachedCodes, fetchCachedOperations, fetchOperationReady, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
+import { fetchCachedCodes, fetchCachedOperations, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
 import { fetchFilteredCatalogGtins, fetchGtinLinkFaces, fetchTeksherCatalog, refreshGtinCardsInBatches, syncStoreTeksherCatalog } from '../services/kizLinkService'
 import { KizSelectiveRefreshModal } from '../components/kiz/KizSelectiveRefreshModal'
 import { PhotoThumb } from '../components/ui/PhotoThumb'
@@ -467,7 +467,6 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const [applyConfirmOpen, setApplyConfirmOpen] = useState(false)
   const applyConfirmRef = useRef<((agreed: boolean) => void) | null>(null)
   const [printOperationIds, setPrintOperationIds] = useState<Set<string>>(new Set())
-  const [emissionReady, setEmissionReady] = useState<Record<string, boolean>>({})
   const [printGtins, setPrintGtins] = useState<Record<string, string[]>>({})
   const printFileRef = useRef<HTMLInputElement>(null)
   const [listSyncNote, setListSyncNote] = useState('')
@@ -727,26 +726,6 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     return () => { cancel = true }
   }, [tab, activeStore?.id, operations])
 
-  useEffect(() => {
-    if (tab !== 'operations' || !activeStore?.id) return
-    const ids = operations
-      .filter((op) => operationIsEmission(op.operationType ?? op.type))
-      .map((op) => String(op.operationId ?? op.id))
-      .filter((id) => !printOperationIds.has(id))
-    if (ids.length === 0) return
-    let cancel = false
-    void Promise.all(ids.map(async (id) => {
-      try {
-        return [id, await fetchOperationReady(activeStore.id, id)] as const
-      } catch {
-        return [id, true] as const
-      }
-    })).then((pairs) => {
-      if (!cancel) setEmissionReady((current) => ({ ...current, ...Object.fromEntries(pairs) }))
-    })
-    return () => { cancel = true }
-  }, [tab, activeStore?.id, operations, printOperationIds])
-
   const refreshCodesQuick = async () => {
     if (!activeStore?.id || codesSyncing || fullSyncing) return
     const size = syncPageSize
@@ -988,7 +967,6 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
           : parsed.short > 0
             ? 'Teksher отдал короткие коды без хвоста 91/92. Файл в базу не записан.'
             : 'В файле печати нет полного кода.')
-        if (appliedSent) setEmissionReady((current) => ({ ...current, [operationId]: false }))
         return
       }
       const clicked = operations.find((op) => String(op.operationId ?? op.id) === operationId)
@@ -1008,7 +986,6 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
         } catch {
           listNote = ' Список обновите кнопкой «Быстрое обновление», чтобы увидеть нанесение.'
         }
-        setEmissionReady((current) => ({ ...current, [operationId]: false }))
       }
       await savePrintCodes(activeStore.account_id, activeStore.id, parsed.full, saveId)
       const operationIds = operations.map((op) => String(op.operationId ?? op.id))
@@ -1018,7 +995,11 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
       const saved = savedOnMarking
         ? `Файл на строке «Нанесение»: ${parsed.full.length}. Печать включается там.`
         : `Полный файл сохранён: ${parsed.full.length}.`
-      showAction('ok', appliedSent ? `Нанесение отправлено. ${saved}${listNote}` : saved)
+      showAction('ok', appliedSent
+        ? `Нанесение отправлено. ${saved}${listNote}`
+        : emissionClick
+          ? `Нанесение по этому заказу уже есть, повторно не отправляем. ${saved}`
+          : saved)
     } catch (reason) {
       const detail = reason instanceof Error ? reason.message : 'Не удалось забрать CSV.'
       showAction('err', appliedSent ? `Нанесение уже отправлено. ${detail}` : detail)
@@ -1885,8 +1866,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                           const emission = operationIsEmission(opType)
                           const hasPrintCode = printOperationIds.has(opId)
                           const showFullCode = hasPrintCode && !emission
-                          const awaitingApply = emissionReady[opId]
-                          const showApply = emission && canManage && (awaitingApply === true || (awaitingApply === undefined && !hasPrintCode))
+                          const showApply = emission && canManage
                           const nestedGtin = typeof op.product?.gtin === 'string' ? op.product.gtin : ''
                           const storedGtin = (op.gtin || nestedGtin).trim()
                           const gtins = storedGtin ? [storedGtin] : (printGtins[opId] ?? [])
