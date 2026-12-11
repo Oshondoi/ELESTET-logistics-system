@@ -7,9 +7,9 @@ import { ChromeTabs } from '../components/ui/ChromeTabs'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
 import { KizLinkCard } from '../components/kiz/KizLinkCard'
 import { KizOperationPrint } from '../components/kiz/KizOperationPrint'
-import { operationCanPrint, teksherStatusClass, teksherStatusLabel, teksherTypeLabel } from '../lib/teksherLabels'
+import { operationCanPrint, operationIsEmission, operationIsMarking, TEKSHER_STATUS_FILTERS, TEKSHER_TYPE_FILTERS, teksherStatusClass, teksherStatusLabel, teksherTypeLabel } from '../lib/teksherLabels'
 import { parsePrintFileBytes } from '../lib/kizPrintFile'
-import { fetchCachedCodes, fetchCachedOperations, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
+import { fetchCachedCodes, fetchCachedOperations, fetchOperationReady, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
 import { fetchFilteredCatalogGtins, fetchGtinLinkFaces, fetchTeksherCatalog, refreshGtinCardsInBatches, syncStoreTeksherCatalog } from '../services/kizLinkService'
 import { KizSelectiveRefreshModal } from '../components/kiz/KizSelectiveRefreshModal'
 import { PhotoThumb } from '../components/ui/PhotoThumb'
@@ -167,6 +167,26 @@ function operationFace(faces: Record<string, string | null>, gtin: string): stri
     if (key.replace(/\D/g, '').padStart(14, '0') === padded) return url
   }
   return undefined
+}
+
+function pairedMarkingId(emission: CachedOperation, rows: CachedOperation[]): string {
+  const count = emission.kmsCount ?? emission.codesCount
+  const gtin = (emission.gtin ?? '').replace(/\D/g, '')
+  const group = String(emission.productGroupCode ?? '').trim().toLowerCase()
+  const emissionAt = Date.parse(emission.createdAt ?? emission.createdDate ?? '') || 0
+  const candidates = rows.filter((row) => {
+    if (!operationIsMarking(row.operationType ?? row.type)) return false
+    const rowCount = row.kmsCount ?? row.codesCount
+    if (count != null && rowCount != null && rowCount !== count) return false
+    const rowGtin = (row.gtin ?? '').replace(/\D/g, '')
+    if (gtin && rowGtin && rowGtin !== gtin) return false
+    const rowGroup = String(row.productGroupCode ?? '').trim().toLowerCase()
+    if (group && rowGroup && rowGroup !== group) return false
+    const at = Date.parse(row.createdAt ?? row.createdDate ?? '') || 0
+    return at + 60_000 >= emissionAt
+  })
+  candidates.sort((left, right) => (Date.parse(right.createdAt ?? right.createdDate ?? '') || 0) - (Date.parse(left.createdAt ?? left.createdDate ?? '') || 0))
+  return candidates[0]?.operationId ?? ''
 }
 
 function operationsDayRange(day: string): { from: string; to: string } | null {
@@ -436,6 +456,10 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const [operationsOffset, setOperationsOffset] = useState(0)
   const [operationsPage, setOperationsPage] = useState(0)
   const [operationsDate, setOperationsDate] = useState('')
+  const [operationsType, setOperationsType] = useState('')
+  const [operationsStatus, setOperationsStatus] = useState('')
+  const [operationsFilterOpen, setOperationsFilterOpen] = useState(false)
+  const operationsFilterRef = useRef<HTMLDivElement>(null)
   const [operationsLoading, setOperationsLoading] = useState(false)
   const [operationsSyncing, setOperationsSyncing] = useState(false)
   const [printFileBusy, setPrintFileBusy] = useState(false)
@@ -443,6 +467,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const [applyConfirmOpen, setApplyConfirmOpen] = useState(false)
   const applyConfirmRef = useRef<((agreed: boolean) => void) | null>(null)
   const [printOperationIds, setPrintOperationIds] = useState<Set<string>>(new Set())
+  const [emissionReady, setEmissionReady] = useState<Record<string, boolean>>({})
   const [printGtins, setPrintGtins] = useState<Record<string, string[]>>({})
   const printFileRef = useRef<HTMLInputElement>(null)
   const [listSyncNote, setListSyncNote] = useState('')
@@ -628,11 +653,17 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     if (tab === 'codes' && activeStore?.id) void loadCodes(codesPage, codesStatusFilter)
   }, [tab, activeStore?.id, loadCodes, codesPage, codesStatusFilter])
 
-  const loadOperations = useCallback(async (page = operationsPage, day = operationsDate) => {
+  const loadOperations = useCallback(async (page = operationsPage, day = operationsDate, typeValue = operationsType, statusValue = operationsStatus) => {
     if (!activeStore?.id) return
     setOperationsLoading(true)
     try {
-      const result = await fetchCachedOperations(activeStore.id, page, operationsDayRange(day))
+      const result = await fetchCachedOperations(
+        activeStore.id,
+        page,
+        operationsDayRange(day),
+        TEKSHER_TYPE_FILTERS.find((item) => item.value === typeValue)?.keys ?? null,
+        TEKSHER_STATUS_FILTERS.find((item) => item.value === statusValue)?.keys ?? null,
+      )
       setOperations(result.items)
       setOperationsTotal(result.total)
       setOperationsPages(result.pages)
@@ -642,7 +673,16 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     } finally {
       setOperationsLoading(false)
     }
-  }, [activeStore?.id, operationsPage, operationsDate])
+  }, [activeStore?.id, operationsPage, operationsDate, operationsType, operationsStatus])
+
+  useEffect(() => {
+    if (!operationsFilterOpen) return
+    const close = (event: MouseEvent) => {
+      if (!operationsFilterRef.current?.contains(event.target as Node)) setOperationsFilterOpen(false)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [operationsFilterOpen])
 
   useEffect(() => {
     if (tab === 'operations' && activeStore?.id) void loadOperations(operationsPage)
@@ -686,6 +726,26 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
       })
     return () => { cancel = true }
   }, [tab, activeStore?.id, operations])
+
+  useEffect(() => {
+    if (tab !== 'operations' || !activeStore?.id) return
+    const ids = operations
+      .filter((op) => operationIsEmission(op.operationType ?? op.type))
+      .map((op) => String(op.operationId ?? op.id))
+      .filter((id) => !printOperationIds.has(id))
+    if (ids.length === 0) return
+    let cancel = false
+    void Promise.all(ids.map(async (id) => {
+      try {
+        return [id, await fetchOperationReady(activeStore.id, id)] as const
+      } catch {
+        return [id, true] as const
+      }
+    })).then((pairs) => {
+      if (!cancel) setEmissionReady((current) => ({ ...current, ...Object.fromEntries(pairs) }))
+    })
+    return () => { cancel = true }
+  }, [tab, activeStore?.id, operations, printOperationIds])
 
   const refreshCodesQuick = async () => {
     if (!activeStore?.id || codesSyncing || fullSyncing) return
@@ -910,6 +970,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const capturePrintFile = async (operationId: string) => {
     if (!canManage || !activeStore?.id || captureOperationId) return
     setCaptureOperationId(operationId)
+    let appliedSent = false
     try {
       let result = await fetchPrintCsv(activeStore.id, operationId, false)
       if (result.needsApply) {
@@ -917,23 +978,50 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
         if (!agreed) return
         result = await fetchPrintCsv(activeStore.id, operationId, true)
       }
+      appliedSent = result.applied
       const binary = atob(result.file)
       const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
       const parsed = parsePrintFileBytes(bytes)
       if (parsed.full.length === 0) {
-        showAction('err', parsed.short > 0
-          ? 'Teksher отдал короткие коды без хвоста 91/92. Файл в базу не записан.'
-          : 'В файле печати нет полного кода.')
+        showAction('err', appliedSent
+          ? 'Нанесение уже отправлено, но файл не прочитался. Повторно нанесение не уйдёт. На строке «Нанесение» нажмите «Забрать CSV».'
+          : parsed.short > 0
+            ? 'Teksher отдал короткие коды без хвоста 91/92. Файл в базу не записан.'
+            : 'В файле печати нет полного кода.')
+        if (appliedSent) setEmissionReady((current) => ({ ...current, [operationId]: false }))
         return
       }
-      await savePrintCodes(activeStore.account_id, activeStore.id, parsed.full, operationId)
+      const clicked = operations.find((op) => String(op.operationId ?? op.id) === operationId)
+      const emissionClick = clicked ? operationIsEmission(clicked.operationType ?? clicked.type) : false
+      let saveId = result.fileOperationId && result.fileOperationId !== operationId ? result.fileOperationId : operationId
+      let listNote = ''
+      if (appliedSent) {
+        try {
+          await syncCachedOperations(activeStore.id)
+          setOperationsPage(0)
+          await loadOperations(0)
+          if (emissionClick && saveId === operationId && clicked) {
+            const fresh = await fetchCachedOperations(activeStore.id, 0, null)
+            const markingId = pairedMarkingId(clicked, fresh.items)
+            if (markingId) saveId = markingId
+          }
+        } catch {
+          listNote = ' Список обновите кнопкой «Быстрое обновление», чтобы увидеть нанесение.'
+        }
+        setEmissionReady((current) => ({ ...current, [operationId]: false }))
+      }
+      await savePrintCodes(activeStore.account_id, activeStore.id, parsed.full, saveId)
       const operationIds = operations.map((op) => String(op.operationId ?? op.id))
-      const coverage = await refreshPrintCoverage(activeStore.id, operationIds)
-      showAction('ok', coverage.operationIds.length > 0
-        ? `Полный файл сохранён: ${parsed.full.length}. Печать в строке включена.`
-        : `Полный файл сохранён: ${parsed.full.length}. Строка подсветится, когда список операций отдаст эти коды.`)
+      if (saveId !== operationId) operationIds.push(saveId)
+      await refreshPrintCoverage(activeStore.id, operationIds)
+      const savedOnMarking = emissionClick && saveId !== operationId
+      const saved = savedOnMarking
+        ? `Файл на строке «Нанесение»: ${parsed.full.length}. Печать включается там.`
+        : `Полный файл сохранён: ${parsed.full.length}.`
+      showAction('ok', appliedSent ? `Нанесение отправлено. ${saved}${listNote}` : saved)
     } catch (reason) {
-      showAction('err', reason instanceof Error ? reason.message : 'Не удалось забрать CSV.')
+      const detail = reason instanceof Error ? reason.message : 'Не удалось забрать CSV.'
+      showAction('err', appliedSent ? `Нанесение уже отправлено. ${detail}` : detail)
     } finally {
       setCaptureOperationId(null)
     }
@@ -1652,6 +1740,61 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                     >
                       Все даты
                     </button>
+                    <div ref={operationsFilterRef} className="relative">
+                      <button
+                        type="button"
+                        aria-expanded={operationsFilterOpen}
+                        onClick={() => setOperationsFilterOpen((open) => !open)}
+                        className={operationsType || operationsStatus ? 'elestet-btn elestet-btn-primary' : 'elestet-btn'}
+                      >
+                        Фильтр
+                      </button>
+                      {operationsFilterOpen && (
+                        <div className="absolute right-0 z-30 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+                          <label className="block text-xs font-medium text-slate-500">
+                            Тип
+                            <select
+                              value={operationsType}
+                              onChange={(event) => {
+                                setOperationsType(event.target.value)
+                                setOperationsPage(0)
+                              }}
+                              className="mt-1 h-[34px] w-full rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal text-slate-800 outline-none focus:border-blue-400"
+                            >
+                              <option value="">Все типы</option>
+                              {TEKSHER_TYPE_FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                            </select>
+                          </label>
+                          <label className="mt-3 block text-xs font-medium text-slate-500">
+                            Статус
+                            <select
+                              value={operationsStatus}
+                              onChange={(event) => {
+                                setOperationsStatus(event.target.value)
+                                setOperationsPage(0)
+                              }}
+                              className="mt-1 h-[34px] w-full rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal text-slate-800 outline-none focus:border-blue-400"
+                            >
+                              <option value="">Все статусы</option>
+                              {TEKSHER_STATUS_FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                            </select>
+                          </label>
+                          {(operationsType || operationsStatus) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOperationsType('')
+                                setOperationsStatus('')
+                                setOperationsPage(0)
+                              }}
+                              className="mt-3 text-xs font-medium text-blue-600 hover:underline"
+                            >
+                              Сбросить
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     {canManage && <>
                     <input
                       ref={printFileRef}
@@ -1716,8 +1859,8 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                   <Skeleton rows={6} />
                 ) : operations.length === 0 ? (
                   <EmptyState
-                    text={operationsDate ? 'За эту дату операций нет' : 'В базе нет операций'}
-                    sub={operationsDate ? 'Снимите дату, чтобы вернуть весь список.' : '«Быстрое обновление» берёт свежую сотню и следующих живых. «Полное обновление» проходит весь список.'}
+                    text={operationsDate || operationsType || operationsStatus ? 'По этому фильтру операций нет' : 'В базе нет операций'}
+                    sub={operationsDate || operationsType || operationsStatus ? 'Снимите дату или фильтр, чтобы вернуть весь список.' : '«Быстрое обновление» берёт свежую сотню и следующих живых. «Полное обновление» проходит весь список.'}
                   />
                 ) : (
                   <div className="w-full overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
@@ -1739,20 +1882,24 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                         {operations.map((op, idx) => {
                           const opId = String(op.operationId ?? op.id)
                           const opType = op.operationType ?? op.type
+                          const emission = operationIsEmission(opType)
                           const hasPrintCode = printOperationIds.has(opId)
+                          const showFullCode = hasPrintCode && !emission
+                          const awaitingApply = emissionReady[opId]
+                          const showApply = emission && canManage && (awaitingApply === true || (awaitingApply === undefined && !hasPrintCode))
                           const nestedGtin = typeof op.product?.gtin === 'string' ? op.product.gtin : ''
                           const storedGtin = (op.gtin || nestedGtin).trim()
                           const gtins = storedGtin ? [storedGtin] : (printGtins[opId] ?? [])
                           const gtin = gtins[0] ?? ''
                           const face = gtins.map((value) => operationFace(linkFaces, value)).find((url) => url !== undefined)
                           return (
-                            <tr key={opId} className={hasPrintCode ? 'bg-emerald-50 transition-colors hover:bg-emerald-100' : 'transition-colors hover:bg-slate-50/50'}>
+                            <tr key={opId} className={showFullCode ? 'bg-emerald-50 transition-colors hover:bg-emerald-100' : 'transition-colors hover:bg-slate-50/50'}>
                               <td className="px-4 py-3 text-xs text-slate-400">{operationsOffset + idx + 1}</td>
                               <td className="px-4 py-2"><PhotoThumb url={face ?? null} /></td>
                               <td className="px-4 py-3" title={opId}>
                                 <div className="flex items-center gap-2">
                                   <span className="max-w-[120px] truncate font-mono text-xs text-slate-600">{opId.slice(0, 14)}…</span>
-                                  {hasPrintCode && (
+                                  {showFullCode && (
                                     <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Полный код</span>
                                   )}
                                 </div>
@@ -1798,6 +1945,16 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                                         </button>
                                       )}
                                     </>
+                                  )}
+                                  {activeStore?.id && showApply && (
+                                    <button
+                                      type="button"
+                                      disabled={captureOperationId !== null}
+                                      onClick={() => void capturePrintFile(opId)}
+                                      className="text-xs font-medium text-blue-600 hover:underline disabled:text-slate-300"
+                                    >
+                                      {captureOperationId === opId ? 'Печатаем и наносим…' : 'Печать и нанесение'}
+                                    </button>
                                   )}
                                 </div>
                               </td>
@@ -2401,8 +2558,8 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
             className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <h2 id="apply-confirm-title" className="text-lg font-semibold text-slate-900">Забрать CSV</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">Нанесения по этому заказу ещё не было. Забрать CSV и отправить нанесение на все коды заказа?</p>
+            <h2 id="apply-confirm-title" className="text-lg font-semibold text-slate-900">Печать и нанесение</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Нанесения по этому заказу ещё не было. Отправить нанесение и забрать файл? Печать откроется на строке «Нанесение».</p>
             <div className="mt-6 flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -2416,7 +2573,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                 onClick={() => closeApplyConfirm(true)}
                 className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
               >
-                Забрать CSV
+                Печать и нанесение
               </button>
             </div>
           </div>

@@ -68,10 +68,73 @@ as $$
 declare
   v_account uuid;
   v_rows jsonb;
+  v_has_applied boolean;
 begin
   select store.account_id into v_account from public.stores store where store.id = p_store_id;
   if v_account is null then raise exception 'Магазин не найден'; end if;
   perform public.transgran_assert_member(v_account);
+
+  -- Completed «Нанесение» is enough. The code catalog often has no APPLIED row yet.
+  -- The catalog scan runs only when such rows exist, otherwise the list never returns.
+  drop table if exists _transgran_eligible;
+  create temp table _transgran_eligible (
+    operation_id text primary key
+  ) on commit drop;
+
+  insert into _transgran_eligible (operation_id)
+  select operation.operation_id
+  from public.teksher_operations operation
+  where operation.store_id = p_store_id
+    and (
+      upper(btrim(coalesce(operation.operation_type, ''))) in ('MARKING', 'UTILISATION')
+      or upper(btrim(coalesce(operation.type, ''))) in ('MARKING', 'UTILISATION')
+    )
+    and upper(btrim(coalesce(operation.status, ''))) in ('ACCEPTED', 'COMPLETED');
+
+  select exists (
+    select 1
+    from public.teksher_codes applied
+    where applied.store_id = p_store_id
+      and upper(btrim(coalesce(applied.status, ''))) = 'APPLIED'
+  ) into v_has_applied;
+
+  if v_has_applied then
+    drop table if exists _transgran_applied;
+    create temp table _transgran_applied (
+      gtin text,
+      serial text,
+      kiz text
+    ) on commit drop;
+    insert into _transgran_applied (gtin, serial, kiz)
+    select
+      regexp_replace(coalesce(applied.gtin, ''), '\D', '', 'g'),
+      btrim(coalesce(applied.serial_number, '')),
+      public.normalize_fbs_kiz(coalesce(applied.code, ''))
+    from public.teksher_codes applied
+    where applied.store_id = p_store_id
+      and upper(btrim(coalesce(applied.status, ''))) = 'APPLIED';
+
+    insert into _transgran_eligible (operation_id)
+    select distinct codes.operation_id
+    from public.kiz_print_codes codes
+    where codes.store_id = p_store_id
+      and nullif(btrim(codes.operation_id), '') is not null
+      and nullif(btrim(codes.code), '') is not null
+      and exists (
+        select 1
+        from _transgran_applied applied
+        where (
+          applied.gtin = regexp_replace(coalesce(codes.gtin, ''), '\D', '', 'g')
+          and applied.serial <> ''
+          and applied.serial = btrim(codes.serial)
+        )
+        or (
+          applied.kiz <> ''
+          and applied.kiz = public.normalize_fbs_kiz(codes.code)
+        )
+      )
+    on conflict do nothing;
+  end if;
 
   select coalesce(jsonb_agg(to_jsonb(src) order by src.created_at desc nulls last), '[]'::jsonb)
   into v_rows
@@ -85,6 +148,7 @@ begin
       op.created_at,
       op.gtin
     from public.kiz_print_codes codes
+    join _transgran_eligible eligible on eligible.operation_id = codes.operation_id
     left join public.teksher_emission_operations emission
       on emission.store_id = codes.store_id
      and emission.operation_id = codes.operation_id
@@ -104,19 +168,6 @@ begin
     where codes.store_id = p_store_id
       and nullif(btrim(codes.operation_id), '') is not null
       and nullif(btrim(codes.code), '') is not null
-      and exists (
-        select 1
-        from public.teksher_codes applied
-        where applied.store_id = codes.store_id
-          and upper(btrim(coalesce(applied.status, ''))) = 'APPLIED'
-          and (
-            (
-              regexp_replace(coalesce(applied.gtin, ''), '\D', '', 'g') = regexp_replace(coalesce(codes.gtin, ''), '\D', '', 'g')
-              and btrim(coalesce(applied.serial_number, '')) = btrim(codes.serial)
-            )
-            or public.normalize_fbs_kiz(coalesce(applied.code, '')) = public.normalize_fbs_kiz(codes.code)
-          )
-      )
     group by codes.operation_id, emission.extension, emission.product_group_name,
              op.group_alias, op.group_name, op.operation_type, op.created_at, op.gtin
     order by op.created_at desc nulls last
@@ -154,6 +205,7 @@ declare
   v_added integer := 0;
   v_without_number integer := 0;
   v_ids uuid[] := '{}';
+  v_has_applied boolean;
 begin
   if p_operation_ids is null or cardinality(p_operation_ids) = 0 then
     raise exception 'Выберите хотя бы одну операцию';
@@ -169,12 +221,22 @@ begin
   if v_account is null then raise exception 'Магазин не найден'; end if;
   perform public.transgran_assert_member(v_account);
 
+  select exists (
+    select 1
+    from public.teksher_codes applied
+    where applied.store_id = p_store_id
+      and upper(btrim(coalesce(applied.status, ''))) = 'APPLIED'
+  ) into v_has_applied;
+
   select count(*) into v_seen
   from public.kiz_print_codes codes
   where codes.store_id = p_store_id
     and codes.operation_id = any(p_operation_ids)
     and nullif(btrim(codes.code), '') is not null
-    and exists (
+    and (
+    (
+      v_has_applied
+      and exists (
       select 1
       from public.teksher_codes applied
       where applied.store_id = codes.store_id
@@ -186,6 +248,19 @@ begin
           )
           or public.normalize_fbs_kiz(coalesce(applied.code, '')) = public.normalize_fbs_kiz(codes.code)
         )
+    )
+    )
+    or exists (
+      select 1
+      from public.teksher_operations marking
+      where marking.store_id = codes.store_id
+        and marking.operation_id = codes.operation_id
+        and (
+          upper(btrim(coalesce(marking.operation_type, ''))) in ('MARKING', 'UTILISATION')
+          or upper(btrim(coalesce(marking.type, ''))) in ('MARKING', 'UTILISATION')
+        )
+        and upper(btrim(coalesce(marking.status, ''))) in ('ACCEPTED', 'COMPLETED')
+    )
     );
   if v_seen = 0 then
     raise exception 'В выбранных операциях нет КИЗов в статусе «Нанесен». Заказ на эмиссию без нанесения сюда не берётся';
@@ -280,7 +355,10 @@ begin
   where codes.store_id = p_store_id
     and codes.operation_id = any(p_operation_ids)
     and public.is_valid_fbs_kiz(codes.code)
-    and exists (
+    and (
+    (
+      v_has_applied
+      and exists (
       select 1
       from public.teksher_codes applied
       where applied.store_id = codes.store_id
@@ -292,6 +370,19 @@ begin
           )
           or public.normalize_fbs_kiz(coalesce(applied.code, '')) = public.normalize_fbs_kiz(codes.code)
         )
+    )
+    )
+    or exists (
+      select 1
+      from public.teksher_operations marking
+      where marking.store_id = codes.store_id
+        and marking.operation_id = codes.operation_id
+        and (
+          upper(btrim(coalesce(marking.operation_type, ''))) in ('MARKING', 'UTILISATION')
+          or upper(btrim(coalesce(marking.type, ''))) in ('MARKING', 'UTILISATION')
+        )
+        and upper(btrim(coalesce(marking.status, ''))) in ('ACCEPTED', 'COMPLETED')
+    )
     )
     and not exists (
       select 1
@@ -319,64 +410,37 @@ begin
       select 1 from _op_kiz
       where alias = v_alias and doc_number is not distinct from v_number
     ) loop
-      v_draft := null;
+      -- Each press of «Создать документ» starts a new draft.
+      -- A previous open draft of the same group stays untouched.
+      select coalesce(max(part_number), 0) + 1 into v_part
+      from public.transgran_shipments
+      where store_id = p_store_id
+        and source_kind = 'operation'
+        and product_group_alias = v_alias
+        and document_number is not distinct from v_number;
+
+      insert into public.transgran_shipments(
+        account_id, store_id, scheme, source_kind, document_number,
+        document_date, shipment_date, recipient_name, recipient_inn, recipient_kpp,
+        physical_status, product_group_alias, product_group_name,
+        part_number, group_locked, source_snapshot
+      ) values (
+        v_account, p_store_id, v_scheme, 'operation', v_number,
+        p_document_date, p_shipment_date, 'ООО «РВБ»', '9714053621', '5074010012',
+        'preparing', v_alias, v_group_name, v_part, true,
+        jsonb_build_object(
+          'operation_ids', p_operation_ids,
+          'suggested_document_number', v_number,
+          'part_number', v_part
+        )
+      ) returning id into v_draft;
       v_count := 0;
-      select shipment.id, item_count.total
-      into v_draft, v_count
-      from public.transgran_shipments shipment
-      cross join lateral (
-        select count(*)::integer as total
-        from public.transgran_items item
-        where item.shipment_id = shipment.id
-      ) item_count
-      where shipment.store_id = p_store_id
-        and shipment.source_kind = 'operation'
-        and shipment.product_group_alias = v_alias
-        and shipment.document_number is not distinct from v_number
-        and shipment.group_locked
-        and shipment.teksher_operation_id is null
-        and shipment.archived_at is null
-        and shipment.status in ('draft', 'checking', 'ready', 'error')
-        and item_count.total < 30000
-      order by shipment.part_number
-      limit 1;
-
-      if v_draft is null then
-        select coalesce(max(part_number), 0) + 1 into v_part
-        from public.transgran_shipments
-        where store_id = p_store_id
-          and source_kind = 'operation'
-          and product_group_alias = v_alias
-          and document_number is not distinct from v_number;
-
-        insert into public.transgran_shipments(
-          account_id, store_id, scheme, source_kind, document_number,
-          document_date, shipment_date, recipient_name, recipient_inn, recipient_kpp,
-          physical_status, product_group_alias, product_group_name,
-          part_number, group_locked, source_snapshot
-        ) values (
-          v_account, p_store_id, v_scheme, 'operation', v_number,
-          p_document_date, p_shipment_date, 'ООО «РВБ»', '9714053621', '5074010012',
-          'preparing', v_alias, v_group_name, v_part, true,
-          jsonb_build_object(
-            'operation_ids', p_operation_ids,
-            'suggested_document_number', v_number,
-            'part_number', v_part
-          )
-        ) returning id into v_draft;
-        v_count := 0;
-        v_created := v_created + 1;
-        insert into public.transgran_events(shipment_id, account_id, event_type, new_status, details)
-        values (
-          v_draft, v_account, 'created_from_operations', 'draft',
-          jsonb_build_object('part_number', v_part, 'group', v_alias, 'document_number', v_number)
-        );
-      elsif p_document_date is not null or p_shipment_date is not null then
-        update public.transgran_shipments
-        set document_date = coalesce(p_document_date, document_date),
-            shipment_date = coalesce(p_shipment_date, shipment_date)
-        where id = v_draft;
-      end if;
+      v_created := v_created + 1;
+      insert into public.transgran_events(shipment_id, account_id, event_type, new_status, details)
+      values (
+        v_draft, v_account, 'created_from_operations', 'draft',
+        jsonb_build_object('part_number', v_part, 'group', v_alias, 'document_number', v_number)
+      );
 
       v_room := 30000 - coalesce(v_count, 0);
       with moved as (

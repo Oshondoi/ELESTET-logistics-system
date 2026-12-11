@@ -353,10 +353,16 @@ function operationExtension(operation: JsonObject): string | null {
 }
 
 async function emissionAwaitingApply(token: string, operationId: string): Promise<boolean> {
-  const response = await fetch(`${BASE}/operations/${encodeURIComponent(operationId)}/ready`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) return false
+  const applyCheckFailed = 'Не удалось проверить заказ в Teksher. Файл не сохранён. Нажмите «Печать и нанесение» ещё раз.'
+  let response: Response
+  try {
+    response = await fetch(`${BASE}/operations/${encodeURIComponent(operationId)}/ready`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch {
+    throw new Error(applyCheckFailed)
+  }
+  if (!response.ok) throw new Error(applyCheckFailed)
   const text = (await response.text()).trim()
   if (text === 'true') return true
   if (!text || text === 'false' || text === 'null') return false
@@ -551,6 +557,31 @@ function exactMarkingCode(row: JsonObject): string {
   return String(row.code ?? row.markingCode ?? row.barcode ?? '')
 }
 
+// Teksher stores the catalog identity as 01 + GTIN + 21 + serial (31 symbols).
+// The print file keeps the same identity plus GS separators and the 91/92 tail.
+function markingIdentity(value: string): { gtin: string; serial: string } | null {
+  const flat = String(value ?? '').replace(/^\u001d+/, '').replace(/\u001d/g, '')
+  const match = /^01(\d{14})21([!-~]{13})/.exec(flat)
+  if (!match) return null
+  return { gtin: match[1], serial: match[2] }
+}
+
+function rowIdentity(row: JsonObject): { gtin: string; serial: string } | null {
+  const fromCode = markingIdentity(exactMarkingCode(row))
+  const gtin = String(row.gtin ?? fromCode?.gtin ?? '').replace(/\D/g, '').padStart(14, '0')
+  const serial = String(row.serialNumber ?? row.serial ?? fromCode?.serial ?? '').trim()
+  if (!/^\d{14}$/.test(gtin) || serial.length === 0) return null
+  return { gtin, serial }
+}
+
+function sameMarkingCode(row: JsonObject, kiz: string): boolean {
+  const remote = exactMarkingCode(row)
+  if (remote && remote === kiz) return true
+  const left = markingIdentity(kiz)
+  const right = rowIdentity(row)
+  return Boolean(left && right && left.gtin === right.gtin && left.serial === right.serial)
+}
+
 function extractGtin(kiz: string): string | null {
   const match = /^01(\d{14})21/.exec(kiz)
   return match?.[1] ?? null
@@ -600,15 +631,26 @@ function transgranOperationId(value: unknown): string | null {
 }
 
 async function findTeksherCode(token: string, kiz: string): Promise<{ match: JsonObject | null; matches: JsonObject[]; error: string | null }> {
-  try {
-    const params = new URLSearchParams({ page: '0', size: '20', code: kiz })
-    const response = await teksherJson(`${BASE}/marking_codes/filter?${params}`, token)
-    const rows = arrayFromResponse(response)
-    const match = rows.find((row) => exactMarkingCode(row) === kiz) ?? null
-    return { match, matches: rows, error: null }
-  } catch (reason) {
-    return { match: null, matches: [], error: reason instanceof Error ? reason.message : 'Ошибка запроса Teksher' }
+  const identity = markingIdentity(kiz)
+  const shortCode = identity ? `01${identity.gtin}21${identity.serial}` : ''
+  const attempts = [new URLSearchParams({ page: '0', size: '20', code: kiz })]
+  if (shortCode && shortCode !== kiz) attempts.push(new URLSearchParams({ page: '0', size: '20', code: shortCode }))
+  if (identity) attempts.push(new URLSearchParams({ page: '0', size: '20', gtin: identity.gtin, serialNumber: identity.serial }))
+
+  let rows: JsonObject[] = []
+  let lastError: string | null = null
+  for (const params of attempts) {
+    try {
+      const response = await teksherJson(`${BASE}/marking_codes/filter?${params}`, token)
+      rows = arrayFromResponse(response)
+      const match = rows.find((row) => sameMarkingCode(row, kiz)) ?? null
+      if (match) return { match, matches: rows, error: null }
+      lastError = null
+    } catch (reason) {
+      lastError = reason instanceof Error ? reason.message : 'Ошибка запроса Teksher'
+    }
   }
+  return { match: null, matches: rows, error: rows.length === 0 ? lastError : null }
 }
 
 async function loadTeksherCodeHistory(token: string, id: unknown): Promise<JsonObject[]> {
@@ -1282,7 +1324,8 @@ Deno.serve(async (req: Request) => {
   }
 
   // Download the print CSV. The first time Teksher still offers «Печать и нанесение»,
-  // the file is fetched only after that report, and only when the user confirmed it.
+  // the file is saved only after that report is accepted. A refused report does not
+  // return the emission file: the client must not mark the row as a full code.
   if (action === 'capture_print_csv') {
     const operationId = firstText(body.operationId, body.orderId)
     if (!operationId) return err('operationId обязателен')
@@ -1291,32 +1334,39 @@ Deno.serve(async (req: Request) => {
       if (awaitingApply && body.confirmApply !== true) return ok({ needsApply: true })
 
       const fileIds = [operationId]
-      let applyError = ''
+      let appliedOk = false
       if (awaitingApply) {
         const extension = await extensionForOperation(token, svc, store_id, operationId)
-        if (!extension) return err('Не удалось определить товарную группу. Нанесение не отправлено, файл не скачан.')
+        if (!extension) return err('Печать и нанесение не прошли. Файл не сохранён. Причина: не удалось определить товарную группу. Заказ всё ещё ждёт эту операцию, «Печать и нанесение» можно нажать снова.')
         if (extension !== 'milk' && extension !== 'petfood') {
           const applied = await fetch(`${ORDER_BASE}/operations/utilisation`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ extension, dataSupplier: 'AUTO', orderId: operationId }),
           })
-          const appliedBody = await applied.json() as Record<string, unknown>
-          if (!applied.ok) applyError = firstText(appliedBody.message) || `Ошибка нанесения: ${applied.status}`
-          else {
-            const created = createdOperationId(appliedBody)
-            if (created) fileIds.unshift(created)
+          let appliedBody: Record<string, unknown> = {}
+          try {
+            appliedBody = await applied.json() as Record<string, unknown>
+          } catch { /* Teksher can refuse without a JSON body */ }
+          if (!applied.ok) {
+            const reason = (firstText(appliedBody.message) || `ошибка нанесения, ответ ${applied.status}`).trim().replace(/\.+$/, '')
+            return err(`Печать и нанесение не прошли. Файл не сохранён. Причина: ${reason}. Заказ всё ещё ждёт эту операцию, «Печать и нанесение» можно нажать снова.`)
           }
+          appliedOk = true
+          const created = createdOperationId(appliedBody)
+          if (created) fileIds.unshift(created)
         }
       }
 
       let file = ''
+      let fileOperationId = operationId
       let downloadError = ''
       for (const fileId of [...new Set(fileIds)]) {
         try {
           const candidate = await downloadMarkingCsv(token, fileId)
           if (csvHasCryptoTail(candidate)) {
             file = candidate
+            fileOperationId = fileId
             break
           }
           downloadError = 'Teksher отдал файл без хвоста 91/92.'
@@ -1325,12 +1375,11 @@ Deno.serve(async (req: Request) => {
         }
       }
       if (!file) {
-        if (applyError && fileIds.length === 1) return err(applyError)
-        return err(fileIds.length > 1
-          ? `Нанесение уже отправлено, но полный файл не прочитался. Нажмите «Забрать CSV» ещё раз: повторно нанесение не уйдёт. ${downloadError}`.trim()
+        return err(appliedOk
+          ? 'Нанесение уже отправлено, но файл не прочитался. Повторно нанесение не уйдёт. На строке «Нанесение» нажмите «Забрать CSV».'
           : (downloadError || 'Teksher не отдал файл печати.'))
       }
-      return ok({ file })
+      return ok({ file, applied: appliedOk, fileOperationId })
     } catch (reason) {
       return err(reason instanceof Error ? reason.message : 'Не удалось забрать файл печати.')
     }

@@ -10,7 +10,24 @@ const OPERATION_TYPE: Record<string, string> = {
   TRANSGRAN: 'Регистрация трансграна',
   IMPORT: 'Регистрация трансграна',
   IMPORT_REGISTRATION: 'Регистрация трансграна',
+  CANCELLATION_OF_TRANSGRAN_REGISTRATION: 'Отмена регистрации трансграна',
 }
+
+export const TEKSHER_TYPE_FILTERS: Array<{ value: string; label: string; keys: string[] }> = [
+  { value: 'emission', label: 'Заказ на эмиссию КМ', keys: ['MARK_CODE_ORDER', 'EMISSION'] },
+  { value: 'marking', label: 'Нанесение', keys: ['MARKING', 'UTILISATION'] },
+  { value: 'transgran', label: 'Регистрация трансграна', keys: ['TRANSGRAN_REGISTRATION', 'TRANSGRAN', 'IMPORT', 'IMPORT_REGISTRATION'] },
+  { value: 'transgran_cancel', label: 'Отмена регистрации трансграна', keys: ['CANCELLATION_OF_TRANSGRAN_REGISTRATION'] },
+]
+
+export const TEKSHER_STATUS_FILTERS: Array<{ value: string; label: string; keys: string[] }> = [
+  { value: 'created', label: 'Создана', keys: ['CREATED'] },
+  { value: 'progress', label: 'Выполняется', keys: ['PROGRESS', 'IN_PROGRESS', 'PROCESSING'] },
+  { value: 'waiting', label: 'Ожидает приемки РФ', keys: ['WAITING'] },
+  { value: 'accepted', label: 'Выполнена', keys: ['ACCEPTED', 'COMPLETED'] },
+  { value: 'rejected', label: 'Отклонена', keys: ['REJECTED', 'DECLINED', 'FAILED'] },
+  { value: 'canceled', label: 'Отменено', keys: ['CANCELED', 'CANCELLED'] },
+]
 
 const OPERATION_STATUS: Record<string, string> = {
   CREATED: 'Создана',
@@ -46,6 +63,14 @@ export function teksherStatusClass(status: string | null | undefined): string {
   return 'bg-slate-100 text-slate-600 border-slate-200'
 }
 
+export function operationIsEmission(type: string | null | undefined): boolean {
+  return type === 'MARK_CODE_ORDER' || type === 'EMISSION'
+}
+
+export function operationIsMarking(type: string | null | undefined): boolean {
+  return type === 'MARKING' || type === 'UTILISATION'
+}
+
 export function operationCanPrint(type: string | null | undefined): boolean {
-  return type === 'MARK_CODE_ORDER' || type === 'EMISSION' || type === 'MARKING' || type === 'UTILISATION'
+  return operationIsMarking(type)
 }

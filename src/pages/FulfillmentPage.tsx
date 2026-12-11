@@ -13567,7 +13567,7 @@ const BatchDetailModal = ({
                         }}
                       >
                         <div
-                          className="relative flex h-[90vh] w-[80%] flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
+                          className="relative flex h-[90vh] w-[min(calc(80vw+320px),calc(100vw-1.5rem))] flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
                           onClick={(e) => e.stopPropagation()}
                           onPointerDownCapture={(event) => {
                             const target = event.target as HTMLElement;
@@ -13666,78 +13666,87 @@ const BatchDetailModal = ({
                             </div>
                           </div>
 
-                          {/* Табы коробов */}
-                          {supply.boxes.length > 0 && (
-                            <div
-                              className="flex w-full min-w-0 shrink-0 gap-1 overflow-x-scroll border-b border-slate-100 px-5 pb-2 pt-2 [scrollbar-color:theme(colors.slate.300)_transparent] [scrollbar-width:thin]"
-                              onWheel={(event) => {
-                                const tabs = event.currentTarget;
-                                if (
-                                  tabs.scrollWidth <= tabs.clientWidth ||
-                                  Math.abs(event.deltaX) >=
-                                    Math.abs(event.deltaY)
-                                )
-                                  return;
-                                event.preventDefault();
-                                tabs.scrollLeft += event.deltaY;
-                              }}
-                            >
-                              {supply.boxes.map((box) => {
-                                const isActive = packingOpenBoxId === box.id;
-                                const boxTotal = box.items.reduce(
-                                  (s, i) => s + i.qty,
-                                  0,
-                                );
-                                const draftTotal = packingKizPairs.filter(
-                                  (pair) =>
-                                    pair.box_id === box.id &&
-                                    pair.status === "draft",
-                                ).length;
-                                return (
-                                  <button
-                                    key={box.id}
-                                    type="button"
-                                    onClick={() => {
-                                      const currentBox =
-                                        supply.boxes.find(
-                                          (candidate) =>
-                                            candidate.id === packingOpenBoxId,
-                                        ) ?? supply.boxes[0];
-                                      if (
-                                        currentBox &&
-                                        currentBox.id !== box.id &&
-                                        packingPendingKiz[currentBox.id]
-                                      ) {
-                                        setError(
-                                          "Завершите или сбросьте текущую пару КИЗ перед переходом в другой короб.",
-                                        );
-                                        return;
-                                      }
-                                      setPackingOpenBoxId(box.id);
-                                    }}
-                                    className={`flex-shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${isActive ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
-                                  >
-                                    Короб #{box.box_number}
-                                    {boxTotal + draftTotal > 0 && (
-                                      <span
-                                        className={`ml-1 ${isActive ? "text-blue-200" : "text-slate-400"}`}
-                                      >
-                                        · {boxTotal + draftTotal} ед.
-                                        {draftTotal > 0
-                                          ? ` (${draftTotal} не запис.)`
-                                          : ""}
+                          <div className="flex min-h-0 flex-1">
+                            <div className="flex w-[300px] shrink-0 flex-col border-r border-slate-200">
+                              <div className="min-h-0 flex-1 overflow-y-auto">
+                                {supply.boxes.map((box) => {
+                                  const isActive = packingOpenBoxId === box.id;
+                                  const boxTotal = box.items.reduce(
+                                    (s, i) => s + i.qty,
+                                    0,
+                                  );
+                                  const draftTotal = packingKizPairs.filter(
+                                    (pair) =>
+                                      pair.box_id === box.id &&
+                                      pair.status === "draft",
+                                  ).length;
+                                  return (
+                                    <button
+                                      key={box.id}
+                                      type="button"
+                                      onClick={() => {
+                                        const currentBox =
+                                          supply.boxes.find(
+                                            (candidate) =>
+                                              candidate.id === packingOpenBoxId,
+                                          ) ?? supply.boxes[0];
+                                        if (
+                                          currentBox &&
+                                          currentBox.id !== box.id &&
+                                          packingPendingKiz[currentBox.id]
+                                        ) {
+                                          setError(
+                                            "Завершите или сбросьте текущую пару КИЗ перед переходом в другой короб.",
+                                          );
+                                          return;
+                                        }
+                                        setPackingOpenBoxId(box.id);
+                                      }}
+                                      className={`flex w-full flex-col items-start border-b border-slate-100 px-4 py-3 text-left transition-colors ${isActive ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}
+                                    >
+                                      <span className="text-sm font-medium">
+                                        Короб #{box.box_number}
                                       </span>
-                                    )}
+                                      {boxTotal + draftTotal > 0 && (
+                                        <span
+                                          className={`mt-0.5 text-xs ${isActive ? "text-blue-100" : "text-slate-400"}`}
+                                        >
+                                          {boxTotal + draftTotal} ед.
+                                          {draftTotal > 0
+                                            ? ` (${draftTotal} не запис.)`
+                                            : ""}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {canManageStageData && !readyBoxSupply && (
+                                <div className="border-t border-slate-100 px-3 py-3">
+                                  <button
+                                    onClick={() => {
+                                      setAddBoxNum(String(nextBoxNum));
+                                      setAddBoxNumTo("");
+                                      setAddBoxQty("");
+                                      setAddBoxMode("single");
+                                      setAddBoxModal({
+                                        supplyId: supply.id,
+                                        nextNum: nextBoxNum,
+                                      });
+                                    }}
+                                    className="w-full rounded-xl border border-dashed border-blue-300 py-2.5 text-sm font-medium text-blue-600 hover:bg-blue-50 transition-colors"
+                                  >
+                                    + Добавить короб #{nextBoxNum}
                                   </button>
-                                );
-                              })}
+                                </div>
+                              )}
                             </div>
-                          )}
 
+                            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                           {/* Содержимое активного короба */}
-                          <div className="flex-1 overflow-y-auto">
+                          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                             {supply.boxes.length === 0 ? (
-                              <div className="flex flex-col items-center justify-center h-full gap-2 text-sm text-slate-400">
+                              <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-slate-400">
                                 <p>Коробов ещё нет</p>
                               </div>
                             ) : (
@@ -13798,7 +13807,7 @@ const BatchDetailModal = ({
                                   ...draftOnlyItems,
                                 ];
                                 return (
-                                  <div className="flex flex-col h-full">
+                                  <div className="flex min-h-0 flex-1 flex-col">
                                     {/* Строка управления коробом */}
                                     <div className="flex items-center gap-3 px-5 border-b border-slate-100 bg-slate-50 min-h-[44px]">
                                       <span className="text-xs text-slate-400">
@@ -13808,163 +13817,6 @@ const BatchDetailModal = ({
                                           ? ` · ${draftPairs.length} не записано`
                                           : ""}
                                       </span>
-                                      <div className="flex-1" />
-                                      <button
-                                        type="button"
-                                        title="QR-код короба"
-                                        onClick={() =>
-                                          setBoxQrDialog({
-                                            supplyId: supply.id,
-                                            boxId: box.id,
-                                          })
-                                        }
-                                        className="flex items-center rounded-full p-1 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
-                                      >
-                                        <svg
-                                          viewBox="0 0 24 24"
-                                          className="h-4 w-4"
-                                          fill="none"
-                                          stroke="currentColor"
-                                          strokeWidth="2"
-                                        >
-                                          <rect
-                                            x="3"
-                                            y="3"
-                                            width="7"
-                                            height="7"
-                                          />
-                                          <rect
-                                            x="14"
-                                            y="3"
-                                            width="7"
-                                            height="7"
-                                          />
-                                          <rect
-                                            x="3"
-                                            y="14"
-                                            width="7"
-                                            height="7"
-                                          />
-                                          <path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1" />
-                                        </svg>
-                                      </button>
-                                      {/* Экспорт содержимого активного короба в Excel */}
-                                      {box.items.length > 0 && (
-                                        <button
-                                          type="button"
-                                          title="Скачать Excel этого короба"
-                                          onClick={() =>
-                                            openBoxExportDialog({
-                                              supplyId: supply.id,
-                                              boxId: box.id,
-                                            })
-                                          }
-                                          className="flex items-center rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
-                                        >
-                                          <svg
-                                            viewBox="0 0 24 24"
-                                            className="h-4 w-4"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2"
-                                          >
-                                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                                            <polyline points="7 10 12 15 17 10" />
-                                            <line
-                                              x1="12"
-                                              y1="15"
-                                              x2="12"
-                                              y2="3"
-                                            />
-                                          </svg>
-                                        </button>
-                                      )}
-                                      <button
-                                          type="button"
-                                          title="Распечатать инфо этого короба"
-                                          onClick={() =>
-                                            openSingleBoxContents(supply, box)
-                                          }
-                                          className="flex items-center rounded-full p-1 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
-                                        >
-                                          <svg
-                                            viewBox="0 0 24 24"
-                                            className="h-4 w-4"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2"
-                                          >
-                                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                            <path d="M14 2v6h6M8 13h8M8 17h8" />
-                                          </svg>
-                                        </button>
-                                      {/* Авто-добавление (если есть право) */}
-                                      {canPackingAutoAdd &&
-                                        canManageStageData && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              if (packingAutoAdd)
-                                                void disablePackingAuto();
-                                              else setPackingAutoAdd(true);
-                                            }}
-                                            className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                                              packingAutoAdd
-                                                ? "bg-blue-100 text-blue-700 hover:bg-blue-200"
-                                                : "bg-slate-100 text-slate-500 hover:bg-slate-200"
-                                            }`}
-                                            title="Авто-добавление: скан сразу добавляет позицию"
-                                          >
-                                            <span
-                                              className={`h-2 w-2 rounded-full transition-colors ${packingAutoAdd ? "bg-blue-500" : "bg-slate-300"}`}
-                                            />
-                                            Авто
-                                          </button>
-                                        )}
-                                      {canPackingAutoAdd &&
-                                        canManageStageData && (
-                                          <button
-                                            type="button"
-                                            disabled={
-                                              !packingAutoAdd || packingKizBusy
-                                            }
-                                            onClick={() =>
-                                              void togglePackingKizMode(
-                                                supply.id,
-                                                !supply.kiz_enabled,
-                                              )
-                                            }
-                                            className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                                              supply.kiz_enabled
-                                                ? "bg-violet-100 text-violet-700 hover:bg-violet-200"
-                                                : "bg-slate-100 text-slate-500 hover:bg-slate-200"
-                                            }`}
-                                            title={
-                                              !packingAutoAdd
-                                                ? "Сначала включите режим «Авто»"
-                                                : "Поштучная привязка КИЗ к товару"
-                                            }
-                                          >
-                                            <span
-                                              className={`h-2 w-2 rounded-full ${supply.kiz_enabled ? "bg-violet-500" : "bg-slate-300"}`}
-                                            />
-                                            КИЗ
-                                          </button>
-                                        )}
-                                      {canManageStageData &&
-                                        !readyBoxSupply && (
-                                          <button
-                                            onClick={() =>
-                                              setDeleteBoxConfirm({
-                                                supplyId: supply.id,
-                                                boxId: box.id,
-                                              })
-                                            }
-                                            className="text-xs text-red-400 hover:text-red-600"
-                                          >
-                                            Удалить короб
-                                          </button>
-                                        )}
                                     </div>
 
                                     {/* Список позиций */}
@@ -15237,27 +15089,153 @@ const BatchDetailModal = ({
                               })()
                             )}
                           </div>
-
-                          {/* Подвал: добавить короб */}
-                          {canManageStageData && !readyBoxSupply && (
-                            <div className="border-t border-slate-100 px-5 py-3">
-                              <button
-                                onClick={() => {
-                                  setAddBoxNum(String(nextBoxNum));
-                                  setAddBoxNumTo("");
-                                  setAddBoxQty("");
-                                  setAddBoxMode("single");
-                                  setAddBoxModal({
-                                    supplyId: supply.id,
-                                    nextNum: nextBoxNum,
-                                  });
-                                }}
-                                className="w-full rounded-xl border border-dashed border-blue-300 py-2.5 text-sm font-medium text-blue-600 hover:bg-blue-50 transition-colors"
-                              >
-                                + Добавить короб #{nextBoxNum}
-                              </button>
                             </div>
-                          )}
+                          </div>
+
+                          {supply.boxes.length > 0 &&
+                            (() => {
+                              const box =
+                                supply.boxes.find(
+                                  (candidate) =>
+                                    candidate.id === packingOpenBoxId,
+                                ) ?? supply.boxes[0];
+                              if (!box) return null;
+                              return (
+                                <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 px-4 py-2.5">
+                                  <button
+                                    type="button"
+                                    title="QR-код короба"
+                                    onClick={() =>
+                                      setBoxQrDialog({
+                                        supplyId: supply.id,
+                                        boxId: box.id,
+                                      })
+                                    }
+                                    className="flex items-center rounded-full p-1 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
+                                  >
+                                    <svg
+                                      viewBox="0 0 24 24"
+                                      className="h-4 w-4"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                    >
+                                      <rect x="3" y="3" width="7" height="7" />
+                                      <rect x="14" y="3" width="7" height="7" />
+                                      <rect x="3" y="14" width="7" height="7" />
+                                      <path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1" />
+                                    </svg>
+                                  </button>
+                                  {box.items.length > 0 && (
+                                    <button
+                                      type="button"
+                                      title="Скачать Excel этого короба"
+                                      onClick={() =>
+                                        openBoxExportDialog({
+                                          supplyId: supply.id,
+                                          boxId: box.id,
+                                        })
+                                      }
+                                      className="flex items-center rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
+                                    >
+                                      <svg
+                                        viewBox="0 0 24 24"
+                                        className="h-4 w-4"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                      >
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                        <polyline points="7 10 12 15 17 10" />
+                                        <line x1="12" y1="15" x2="12" y2="3" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    title="Распечатать инфо этого короба"
+                                    onClick={() =>
+                                      openSingleBoxContents(supply, box)
+                                    }
+                                    className="flex items-center rounded-full p-1 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
+                                  >
+                                    <svg
+                                      viewBox="0 0 24 24"
+                                      className="h-4 w-4"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                    >
+                                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                      <path d="M14 2v6h6M8 13h8M8 17h8" />
+                                    </svg>
+                                  </button>
+                                  {canPackingAutoAdd && canManageStageData && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (packingAutoAdd)
+                                          void disablePackingAuto();
+                                        else setPackingAutoAdd(true);
+                                      }}
+                                      className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                                        packingAutoAdd
+                                          ? "bg-blue-100 text-blue-700 hover:bg-blue-200"
+                                          : "bg-slate-100 text-slate-500 hover:bg-slate-200"
+                                      }`}
+                                      title="Авто-добавление: скан сразу добавляет позицию"
+                                    >
+                                      <span
+                                        className={`h-2 w-2 rounded-full transition-colors ${packingAutoAdd ? "bg-blue-500" : "bg-slate-300"}`}
+                                      />
+                                      Авто
+                                    </button>
+                                  )}
+                                  {canPackingAutoAdd && canManageStageData && (
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        !packingAutoAdd || packingKizBusy
+                                      }
+                                      onClick={() =>
+                                        void togglePackingKizMode(
+                                          supply.id,
+                                          !supply.kiz_enabled,
+                                        )
+                                      }
+                                      className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                                        supply.kiz_enabled
+                                          ? "bg-violet-100 text-violet-700 hover:bg-violet-200"
+                                          : "bg-slate-100 text-slate-500 hover:bg-slate-200"
+                                      }`}
+                                      title={
+                                        !packingAutoAdd
+                                          ? "Сначала включите режим «Авто»"
+                                          : "Поштучная привязка КИЗ к товару"
+                                      }
+                                    >
+                                      <span
+                                        className={`h-2 w-2 rounded-full ${supply.kiz_enabled ? "bg-violet-500" : "bg-slate-300"}`}
+                                      />
+                                      КИЗ
+                                    </button>
+                                  )}
+                                  {canManageStageData && !readyBoxSupply && (
+                                    <button
+                                      onClick={() =>
+                                        setDeleteBoxConfirm({
+                                          supplyId: supply.id,
+                                          boxId: box.id,
+                                        })
+                                      }
+                                      className="text-xs text-red-400 hover:text-red-600"
+                                    >
+                                      Удалить короб
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
                         </div>
                       </div>
                     );

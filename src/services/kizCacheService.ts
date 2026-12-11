@@ -198,6 +198,8 @@ export async function fetchCachedOperations(
   storeId: string,
   page: number,
   range?: { from: string; to: string } | null,
+  types?: string[] | null,
+  statuses?: string[] | null,
 ): Promise<{ items: CachedOperation[]; total: number; pages: number; offset: number }> {
   const client = db()
   const args: Record<string, unknown> = {
@@ -209,6 +211,8 @@ export async function fetchCachedOperations(
     args.p_from = range.from
     args.p_to = range.to
   }
+  if (types && types.length > 0) args.p_types = types
+  if (statuses && statuses.length > 0) args.p_statuses = statuses
   const { data, error } = await client.rpc('list_teksher_operations_page', args)
   if (error) throw new Error('Не удалось прочитать операции из базы.')
   const payload = (data ?? {}) as { items?: Array<Record<string, unknown>>; total?: number; pages?: number; offset?: number }
@@ -356,7 +360,7 @@ export async function linkPrintCodesOnPage(storeId: string, operationIds: string
   return { operationIds: [...known], gateway }
 }
 
-export async function fetchPrintCsv(storeId: string, operationId: string, confirmApply = false): Promise<{ needsApply: boolean; file: string }> {
+export async function fetchPrintCsv(storeId: string, operationId: string, confirmApply = false): Promise<{ needsApply: boolean; file: string; applied: boolean; fileOperationId: string }> {
   const payload = await teksherInvoke({
     store_id: storeId,
     action: 'capture_print_csv',
@@ -366,7 +370,18 @@ export async function fetchPrintCsv(storeId: string, operationId: string, confir
   return {
     needsApply: payload.needsApply === true,
     file: typeof payload.file === 'string' ? payload.file : '',
+    applied: payload.applied === true,
+    fileOperationId: typeof payload.fileOperationId === 'string' ? payload.fileOperationId : '',
   }
+}
+
+export async function fetchOperationReady(storeId: string, orderId: string): Promise<boolean> {
+  const payload = await teksherInvoke({
+    store_id: storeId,
+    action: 'operation_ready',
+    orderId,
+  })
+  return payload.ready === true
 }
 
 async function printAccountId(storeId: string): Promise<string> {

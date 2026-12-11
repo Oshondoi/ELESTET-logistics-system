@@ -8,13 +8,16 @@
 -- Границы задаёт браузер по календарному дню даты Teksher, как в колонке «Дата».
 
 drop function if exists public.list_teksher_operations_page(uuid, integer, integer);
+drop function if exists public.list_teksher_operations_page(uuid, integer, integer, timestamptz, timestamptz);
 
 create or replace function public.list_teksher_operations_page(
   p_store_id uuid,
   p_page integer default 0,
   p_page_size integer default 20,
   p_from timestamptz default null,
-  p_to timestamptz default null
+  p_to timestamptz default null,
+  p_types text[] default null,
+  p_statuses text[] default null
 )
 returns jsonb
 language plpgsql
@@ -62,7 +65,20 @@ begin
   from public.teksher_operations operation
   where operation.store_id = p_store_id
     and operation.operation_id is not null
-    and btrim(operation.operation_id) <> '';
+    and btrim(operation.operation_id) <> ''
+    and (
+      p_types is null
+      or cardinality(p_types) = 0
+      or upper(case
+        when operation.operation_type is null or btrim(operation.operation_type) = '' then coalesce(operation.type, '')
+        else operation.operation_type
+      end) = any(p_types)
+    )
+    and (
+      p_statuses is null
+      or cardinality(p_statuses) = 0
+      or upper(btrim(coalesce(operation.status, ''))) = any(p_statuses)
+    );
 
   update _kiz_ops set kind = 'other' where cnt is null and kind <> 'other';
 
@@ -231,7 +247,7 @@ begin
 end;
 $$;
 
-revoke all on function public.list_teksher_operations_page(uuid, integer, integer, timestamptz, timestamptz) from public, anon;
-grant execute on function public.list_teksher_operations_page(uuid, integer, integer, timestamptz, timestamptz) to authenticated;
+revoke all on function public.list_teksher_operations_page(uuid, integer, integer, timestamptz, timestamptz, text[], text[]) from public, anon;
+grant execute on function public.list_teksher_operations_page(uuid, integer, integer, timestamptz, timestamptz, text[], text[]) to authenticated;
 
 notify pgrst, 'reload schema';

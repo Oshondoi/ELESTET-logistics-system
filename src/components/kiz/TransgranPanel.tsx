@@ -6,9 +6,24 @@ import { fetchGtinLinkFaces } from '../../services/kizLinkService'
 import { printGtinsOnPage } from '../../services/kizCacheService'
 import { Modal } from '../ui/Modal'
 import { PhotoThumb } from '../ui/PhotoThumb'
+import { teksherTypeLabel } from '../../lib/teksherLabels'
 
 function bishkekToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bishkek', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+}
+
+type TransgranSource = 'fbo' | 'fbs' | 'operations'
+
+function transgranSourceKey(storeId: string) {
+  return `transgran_source_type:${storeId}`
+}
+
+function storedTransgranSource(storeId: string): TransgranSource {
+  try {
+    const saved = localStorage.getItem(transgranSourceKey(storeId))
+    if (saved === 'fbo' || saved === 'fbs' || saved === 'operations') return saved
+  } catch { /* the browser can block storage */ }
+  return 'fbo'
 }
 
 type ShipmentStatus = 'draft' | 'checking' | 'ready' | 'submitting' | 'waiting' | 'progress' | 'completed' | 'rejected' | 'cancel_requested' | 'cancelled' | 'error'
@@ -366,7 +381,7 @@ function DiagnosticModal({ shipment, items, loading, onClose }: { shipment: Ship
         <div className="flex items-start justify-between border-b border-slate-100 p-5">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Поштучная проверка КИЗов</h2>
-            <p className="mt-1 text-xs text-slate-500">{shipment.scheme.toUpperCase()} · документ {shipment.document_number || 'не заполнен'} · ошибки не блокируют решение пользователя</p>
+            <p className="mt-1 text-xs text-slate-500">{shipment.scheme.toUpperCase()} · документ {shipment.document_number || 'не заполнен'} · предупреждение не закрывает отправку, ошибка закрывает</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-100">✕</button>
         </div>
@@ -396,7 +411,13 @@ function DiagnosticModal({ shipment, items, loading, onClose }: { shipment: Ship
                   <td className="px-3 py-3"><span className="font-semibold">{item.teksher_status || 'Не найден'}</span></td>
                   <td className="px-3 py-3">
                     <button type="button" onClick={() => setExpanded(open ? null : item.id)} className={`rounded-lg px-2 py-1 text-left ${item.validation_level === 'error' ? 'bg-red-50 text-red-700' : item.validation_level === 'warning' ? 'bg-amber-50 text-amber-700' : item.validation_level === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                      {item.validation_level === 'error' ? `Ошибок: ${item.issues.length}` : item.validation_level === 'warning' ? `Замечаний: ${item.issues.length}` : item.validation_level === 'ok' ? 'Всё проверено' : 'Не проверен'} {item.issues.length > 0 ? (open ? '▴' : '▾') : ''}
+                      {(() => {
+                        const errorCount = item.issues.filter((issue) => issue.level === 'error').length
+                        const warningCount = item.issues.filter((issue) => issue.level === 'warning').length
+                        const label = [errorCount ? `Ошибок: ${errorCount}` : '', warningCount ? `Замечаний: ${warningCount}` : ''].filter(Boolean).join(' · ')
+                          || (item.validation_level === 'ok' ? 'Всё проверено' : 'Не проверен')
+                        return <>{label} {item.issues.length > 0 ? (open ? '▴' : '▾') : ''}</>
+                      })()}
                     </button>
                     {open && <div className="mt-2 w-[320px] space-y-2">{item.issues.map((issue, index) => <div key={`${issue.code}-${index}`} className={`rounded-lg border p-2 ${issue.level === 'error' ? 'border-red-100 bg-red-50 text-red-700' : 'border-amber-100 bg-amber-50 text-amber-800'}`}><p className="font-semibold">{issue.code}</p><p>{issue.message}</p>{array(issue.details?.shipments).map((previous, previousIndex) => { const row = object(previous); return <p key={previousIndex} className="mt-1 border-t border-current/10 pt-1 text-[10px]">{String(row.scheme ?? '').toUpperCase()} · {String(row.document_number ?? row.wb_supply_id ?? 'без номера')} · {String(row.destination_city ?? row.destination_name ?? 'город не указан')} · {String(row.status ?? '')}</p> })}</div>)}</div>}
                   </td>
@@ -417,7 +438,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const [fboSources, setFboSources] = useState<FboSource[]>([])
   const [fbsSources, setFbsSources] = useState<FbsSource[]>([])
   const [groups, setGroups] = useState<Group[]>([])
-  const [sourceType, setSourceType] = useState<'fbo' | 'fbs' | 'operations'>('fbo')
+  const [sourceType, setSourceType] = useState<TransgranSource>(() => storedTransgranSource(store.id))
   const [sourceId, setSourceId] = useState('')
   const [printOperations, setPrintOperations] = useState<PrintOperation[]>([])
   const [operationsReady, setOperationsReady] = useState(true)
@@ -442,6 +463,12 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const [fbsGtinMap, setFbsGtinMap] = useState<Record<string, string[]>>({})
 
   const selected = shipments.find((shipment) => shipment.id === selectedId) ?? null
+
+  useEffect(() => {
+    setSourceType(storedTransgranSource(store.id))
+    setSourceId('')
+    setPickerOpen(false)
+  }, [store.id])
 
   const load = useCallback(async () => {
     if (!supabase) return
@@ -482,10 +509,13 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
         setOperationsReady(false)
         setPrintOperations([])
       } else if (!operations.error) {
-        const operationRows = (operations.data ?? []) as PrintOperation[]
+        const operationRows = (Array.isArray(operations.data) ? operations.data : []) as PrintOperation[]
         operationIds = operationRows.map((row) => row.operation_id)
         setOperationsReady(true)
         setPrintOperations(operationRows)
+      } else {
+        setPrintOperations([])
+        setMessage({ type: 'error', text: String(operations.error.message || 'Не удалось прочитать операции.') })
       }
       const [faces, operationCodes, fboCodes, fbsCodes] = await Promise.all([
         fetchGtinLinkFaces(store.id).catch(() => ({}) as Record<string, string | null>),
@@ -625,8 +655,14 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     try {
       const result = await invoke(store.id, 'transgran_diagnose', { shipment_id: selected.id })
       setItems(array(result.items) as Item[])
+      const counts = object(result.counts)
+      const errors = Number(counts.errors ?? 0)
+      const warnings = Number(counts.warnings ?? 0)
+      if (errors > 0) onNotify?.('err', `Проверено. Ошибок: ${errors}. Они закрывают отправку.`)
+      else if (warnings > 0) onNotify?.('ok', `Проверено. Предупреждений: ${warnings}. Они не закрывают отправку.`)
+      else onNotify?.('ok', 'Каждый КИЗ проверен, отправка открыта.')
     } finally { setChecking(false) }
-  }, 'Каждый КИЗ проверен; замечания не блокируют отправку')
+  })
 
   const submit = () => run(async () => {
     if (!selected) return
@@ -778,7 +814,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     <div className="elestet-section-header">
       <div className="flex gap-2">
         {(['fbo', 'fbs', 'operations'] as const).map((value) => (
-          <button key={value} type="button" onClick={() => { setSourceType(value); setSourceId(''); setPickerOpen(false) }} className={sourceType === value ? 'elestet-btn elestet-btn-primary' : 'elestet-btn is-quiet'}>{value === 'operations' ? 'Операции' : value.toUpperCase()}</button>
+          <button key={value} type="button" onClick={() => { setSourceType(value); setSourceId(''); setPickerOpen(false); try { localStorage.setItem(transgranSourceKey(store.id), value) } catch { /* the browser can block storage */ } }} className={sourceType === value ? 'elestet-btn elestet-btn-primary' : 'elestet-btn is-quiet'}>{value === 'operations' ? 'Операции' : value.toUpperCase()}</button>
         ))}
       </div>
       <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -900,7 +936,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
             <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
                 {sourceType === 'operations' && <>
                   {!operationsReady && <p className="px-3 py-2 text-sm text-slate-400">Список операций появится после обновления базы.</p>}
-                  {operationsReady && visibleOperations.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">{printOperations.length === 0 ? 'Нет операций с кодами в статусе «Нанесен».' : 'Ничего не найдено'}</p>}
+                  {operationsReady && visibleOperations.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">{printOperations.length === 0 ? 'Нет выполненных операций «Нанесение» и нет кодов в статусе «Нанесен».' : 'Ничего не найдено'}</p>}
                   {visibleOperations.map((operation) => {
                     const gtins = operationGtinList(operation)
                     return (
@@ -908,7 +944,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
                       <PickerPhotos gtins={gtins} faces={linkFaces} />
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium text-slate-800">{operation.product_group_name || operation.extension || 'Группа не найдена'}</span>
-                        <span className="block truncate text-xs text-slate-400"><span className="font-semibold text-slate-800">{operation.code_count} КИЗ</span>{operation.created_at ? <> · <span className="font-semibold text-slate-800">{displayDate(operation.created_at)}</span></> : null}</span>
+                        <span className="block truncate text-xs text-slate-400"><span className="font-semibold text-slate-800">{teksherTypeLabel(operation.operation_type)}</span> · <span className="font-semibold text-slate-800">{operation.code_count} КИЗ</span>{operation.created_at ? <> · <span className="font-semibold text-slate-800">{displayDate(operation.created_at)}</span></> : null}</span>
                         <span className="block truncate font-mono text-[10px] text-slate-400">{operation.operation_id}</span>
                         <PickerGtinLines gtins={gtins} />
                       </span>
