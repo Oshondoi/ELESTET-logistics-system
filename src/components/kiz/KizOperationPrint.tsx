@@ -21,6 +21,7 @@ export function KizOperationPrint({
   product,
   expectedCount = 0,
   enabled = true,
+  onCombinedPrint,
   onError,
   onDone,
 }: {
@@ -31,6 +32,7 @@ export function KizOperationPrint({
   product: Record<string, unknown> | null
   expectedCount?: number
   enabled?: boolean
+  onCombinedPrint?: (storeId: string, gtin: string, codes: PrintCode[]) => Promise<void>
   onError: (message: string) => void
   onDone: (message: string) => void
 }) {
@@ -88,8 +90,11 @@ export function KizOperationPrint({
     codes.forEach((code) => {
       try {
         const page = { goods: loaded.goods, code, number: canvases.length + 1 }
+        const blocks = template && kind === 'combined'
+          ? template.blocks.filter((block) => block.type !== 'sellerArticle')
+          : template?.blocks
         const canvas = template
-          ? renderSheet(template, page).canvas
+          ? renderSheet({ size: template.size, blocks: blocks ?? [] }, page).canvas
           : renderSystemCombined(page)
         canvases.push(canvas)
       } catch (reason) {
@@ -104,11 +109,36 @@ export function KizOperationPrint({
       : 'Лист открыт в новой вкладке.')
   }
 
+  const startCombined = async () => {
+    setBusy(true)
+    try {
+      const codes = await resolvePrintCodes(storeId, operationId, expectedCount)
+      if (codes.length === 0) {
+        onError('В этой операции нет кодов для печати.')
+        return
+      }
+      const codeGtin = gtin || codes[0]?.gtin || ''
+      if (!onCombinedPrint) {
+        onError('Печать КИЗ + ШК открывается со вкладки «Стикеры».')
+        return
+      }
+      await onCombinedPrint(storeId, codeGtin, codes)
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : 'Не удалось подготовить печать.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const run = (kind: PrintKind) => {
     if (busy) return
     setMenu(null)
     if (kind === 'csv') {
       void exportCsv()
+      return
+    }
+    if (kind === 'combined') {
+      void startCombined()
       return
     }
     const ticket = choiceTicket.current + 1

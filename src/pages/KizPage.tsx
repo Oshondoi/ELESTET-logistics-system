@@ -9,7 +9,7 @@ import { KizLinkCard } from '../components/kiz/KizLinkCard'
 import { KizOperationPrint } from '../components/kiz/KizOperationPrint'
 import { operationCanPrint, operationIsEmission, operationIsMarking, TEKSHER_STATUS_FILTERS, TEKSHER_TYPE_FILTERS, teksherStatusClass, teksherStatusLabel, teksherTypeLabel } from '../lib/teksherLabels'
 import { parsePrintFileBytes } from '../lib/kizPrintFile'
-import { fetchCachedCodes, fetchCachedOperations, fetchOperationReady, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type TeksherPageSize } from '../services/kizCacheService'
+import { checkApplyBatch, fetchCachedCodes, fetchCachedOperations, fetchOperationReady, fetchPrintCsv, linkPrintCodesOnPage, loadPrintCodeCoverage, printGtinsOnPage, printOperationIdsOnPage, savePrintCodes, syncAllOperations, syncCachedCodes, syncCachedCodesQuick, syncCachedOperations, TEKSHER_PAGE_SIZES, teksherPageSize, type CachedOperation, type PrintCode, type TeksherPageSize } from '../services/kizCacheService'
 import { fetchFilteredCatalogGtins, fetchGtinLinkFaces, fetchTeksherCatalog, refreshGtinCardsInBatches, syncStoreTeksherCatalog } from '../services/kizLinkService'
 import { KizSelectiveRefreshModal } from '../components/kiz/KizSelectiveRefreshModal'
 import { PhotoThumb } from '../components/ui/PhotoThumb'
@@ -116,6 +116,7 @@ interface KizPageProps {
   canManage?: boolean
   canManageLinks?: boolean
   canDisconnectTeksher?: boolean
+  onCombinedPrint?: (storeId: string, gtin: string, codes: PrintCode[]) => Promise<void>
 }
 
 // ── Утилиты ───────────────────────────────────────────────────────────────────
@@ -155,7 +156,9 @@ function fmtTeksherDate(d: string | undefined): string {
   if (!d) return '—'
   const date = new Date(d)
   if (Number.isNaN(date.getTime())) return d
-  return date.toLocaleDateString('ru-RU', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: '2-digit' })
+  const day = date.toLocaleDateString('ru-RU', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: '2-digit' })
+  const time = date.toLocaleTimeString('ru-RU', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })
+  return `${day} ${time}`
 }
 
 function operationFace(faces: Record<string, string | null>, gtin: string): string | null | undefined {
@@ -396,7 +399,7 @@ function rememberTeksherRoute(mode: 'direct' | 'courier') {
   try { localStorage.setItem(TEKSHER_ROUTE_KEY, mode) } catch { /* выбор остаётся на экране */ }
 }
 
-export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = false, canManageLinks = false, canDisconnectTeksher = false }: KizPageProps) => {
+export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = false, canManageLinks = false, canDisconnectTeksher = false, onCombinedPrint }: KizPageProps) => {
   const sortedStores = [...stores].sort((a, b) => {
     const aConn = a.teksher_login ? 0 : 1
     const bConn = b.teksher_login ? 0 : 1
@@ -462,6 +465,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const operationsFilterRef = useRef<HTMLDivElement>(null)
   const [operationsLoading, setOperationsLoading] = useState(false)
   const [operationsSyncing, setOperationsSyncing] = useState(false)
+  const [applyChecking, setApplyChecking] = useState(false)
   const [printFileBusy, setPrintFileBusy] = useState(false)
   const [captureOperationId, setCaptureOperationId] = useState<string | null>(null)
   const [applyConfirmOpen, setApplyConfirmOpen] = useState(false)
@@ -736,34 +740,6 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     }
   }, [])
 
-  useEffect(() => {
-    if (tab !== 'operations' || !activeStore?.id) return
-    const ids = operations
-      .filter((op) => operationIsEmission(op.operationType ?? op.type))
-      .map((op) => String(op.operationId ?? op.id))
-    if (ids.length === 0) return
-    let cancel = false
-    const storeId = activeStore.id
-    void Promise.all(ids.map(async (id) => {
-      try {
-        return [id, await fetchOperationReady(storeId, id)] as const
-      } catch {
-        return [id, null] as const
-      }
-    })).then((pairs) => {
-      if (cancel) return
-      setEmissionAwaiting((current) => {
-        const next = { ...current }
-        for (const [id, waiting] of pairs) {
-          if (waiting === null) continue
-          next[id] = waiting
-        }
-        return next
-      })
-    })
-    return () => { cancel = true }
-  }, [tab, activeStore?.id, operations])
-
   const refreshCodesQuick = async () => {
     if (!activeStore?.id || codesSyncing || fullSyncing) return
     const size = syncPageSize
@@ -799,8 +775,29 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     }
   }
 
+  const checkApplyQueue = async () => {
+    if (!activeStore?.id || applyChecking || operationsSyncing || fullSyncing) return
+    setApplyChecking(true)
+    try {
+      const result = await checkApplyBatch(activeStore.id)
+      setEmissionAwaiting({})
+      await loadOperations(operationsPage)
+      if (result.checked === 0) {
+        showAction('ok', 'Проверять нечего.')
+        return
+      }
+      const missed = result.checked - result.saved
+      const tail = missed > 0 ? ` Не ответили ${missed}, они остались в очереди.` : ''
+      showAction('ok', `Проверено ${result.saved}. В очереди ещё ${result.remaining}.${tail}`)
+    } catch (reason) {
+      showAction('err', reason instanceof Error ? reason.message : 'Не удалось проверить нанесение.')
+    } finally {
+      setApplyChecking(false)
+    }
+  }
+
   const refreshOperations = async () => {
-    if (!activeStore?.id || operationsSyncing || fullSyncing) return
+    if (!activeStore?.id || operationsSyncing || fullSyncing || applyChecking) return
     setOperationsSyncing(true)
     try {
       const result = await syncCachedOperations(activeStore.id)
@@ -815,7 +812,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   }
 
   const refreshOperationsFull = async () => {
-    if (!activeStore?.id || operationsSyncing || fullSyncing) return
+    if (!activeStore?.id || operationsSyncing || fullSyncing || applyChecking) return
     setFullSyncing(true)
     setListSyncNote('Полное обновление операций…')
     try {
@@ -1862,8 +1859,22 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                     </>}
                     <button
                       type="button"
+                      onClick={() => void checkApplyQueue()}
+                      disabled={operationsLoading || operationsSyncing || fullSyncing || applyChecking}
+                      className="elestet-btn"
+                      title="Проверить 100 заказов: нанесение есть или ждёт"
+                      aria-label="Проверить нанесение"
+                    >
+                      <svg viewBox="0 0 24 24" className={applyChecking ? 'animate-pulse' : undefined} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+                        <rect x="9" y="3" width="6" height="4" rx="1" />
+                        <path d="m9 14 2 2 4-4" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void refreshOperations()}
-                      disabled={operationsLoading || operationsSyncing || fullSyncing}
+                      disabled={operationsLoading || operationsSyncing || fullSyncing || applyChecking}
                       className="elestet-btn"
                     >
                       <svg viewBox="0 0 24 24" className={operationsSyncing ? 'animate-spin' : undefined} fill="none" stroke="currentColor"><path d="M21 12a9 9 0 1 1-6-8.485"/><path d="M21 3v5h-5"/></svg>
@@ -1910,7 +1921,8 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                           const hasPrintCode = printOperationIds.has(opId)
                           const showFullCode = hasPrintCode && !emission
                           const showApply = emission && canManage
-                          const awaitingApply = emissionAwaiting[opId]
+                          const storedAwaiting = op.applyAwaiting === true || op.applyAwaiting === false ? op.applyAwaiting : undefined
+                          const awaitingApply = Object.prototype.hasOwnProperty.call(emissionAwaiting, opId) ? emissionAwaiting[opId] : storedAwaiting
                           const nestedGtin = typeof op.product?.gtin === 'string' ? op.product.gtin : ''
                           const storedGtin = (op.gtin || nestedGtin).trim()
                           const gtins = storedGtin ? [storedGtin] : (printGtins[opId] ?? [])
@@ -1949,6 +1961,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                                         expectedCount={op.kmsCount ?? op.codesCount ?? 0}
                                         product={op.product}
                                         enabled={hasPrintCode}
+                                        onCombinedPrint={onCombinedPrint}
                                         onError={(message) => showAction('err', message)}
                                         onDone={(message) => {
                                           showAction('ok', message)

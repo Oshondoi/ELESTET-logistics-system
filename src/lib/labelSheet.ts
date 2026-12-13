@@ -159,7 +159,7 @@ export function blocksForMode(mode: LabelMode): LabelBlockType[] {
     .filter((type) => {
       if (mode === 'barcode') return type !== 'kiz' && type !== 'number'
       if (mode === 'kiz') return type !== 'barcode'
-      return true
+      return type !== 'sellerArticle'
     })
 }
 
@@ -174,7 +174,9 @@ export function defaultBlocks(size: LabelSizeId, mode: LabelMode): LabelBlock[] 
     y += h + 0.6
   }
   if (mode !== 'kiz') push('barcode', textW, Math.min(12, sheet.h * 0.28))
-  for (const type of ['name', 'article', 'sellerArticle', 'size', 'color', 'brand', 'composition', 'supplier', 'address', 'date', 'country'] as LabelBlockType[]) {
+  const textTypes = (['name', 'article', 'sellerArticle', 'size', 'color', 'brand', 'composition', 'supplier', 'address', 'date', 'country'] as LabelBlockType[])
+    .filter((type) => mode !== 'combined' || type !== 'sellerArticle')
+  for (const type of textTypes) {
     const field = LABEL_FIELDS.find((item) => item.type === type)!
     push(type, textW, field.h)
   }
@@ -261,7 +263,16 @@ function fitLine(ctx: CanvasRenderingContext2D, text: string, width: number): st
   return next.length > 1 ? `${next}…` : ''
 }
 
-function drawBarcodeGraphic(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, barcode: string, placeholder: boolean) {
+function drawBarcodeGraphic(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  barcode: string,
+  placeholder: boolean,
+  options?: { textRatio?: number; barRatio?: number; fillWidth?: boolean },
+) {
   ctx.save()
   ctx.beginPath()
   ctx.rect(x, y, w, h)
@@ -280,19 +291,73 @@ function drawBarcodeGraphic(ctx: CanvasRenderingContext2D, x: number, y: number,
     ctx.restore()
     return
   }
-  const canvas = document.createElement('canvas')
-  try {
+  const textRatio = options?.textRatio ?? 0.16
+  const barRatio = options?.barRatio ?? 0.7
+  const fontSize = Math.max(10, Math.round(h * textRatio))
+  const barHeight = Math.max(20, Math.round(h * barRatio))
+  if (options?.fillWidth) {
+    const gap = Math.max(2, Math.round(h * 0.04))
+    const barBoxH = Math.max(20, Math.round(h - fontSize - gap))
+    const paintBars = (moduleWidth: number) => {
+      const canvas = document.createElement('canvas')
+      JsBarcode(canvas, barcode, {
+        format: 'EAN13',
+        width: moduleWidth,
+        height: barBoxH,
+        displayValue: false,
+        margin: 0,
+        background: '#ffffff',
+        lineColor: '#000000',
+        flat: true,
+      })
+      return canvas
+    }
+    let bars: HTMLCanvasElement
+    try {
+      const probe = paintBars(1)
+      const module = Math.max(1, Math.floor(w / probe.width))
+      bars = module === 1 ? probe : paintBars(module)
+    } catch {
+      ctx.restore()
+      return false
+    }
+    const dx = Math.round(x + (w - bars.width) / 2)
+    const dy = Math.round(y)
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(bars, dx, dy)
+    ctx.fillStyle = '#111111'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const rawDigits = barcode.replace(/\D/g, '') || barcode
+    const digits = rawDigits.split('').join(' ')
+    let digitSize = fontSize
+    ctx.font = `400 ${digitSize}px Arial`
+    while (digitSize > 10 && ctx.measureText(digits).width > w) {
+      digitSize -= 1
+      ctx.font = `400 ${digitSize}px Arial`
+    }
+    ctx.fillText(digits, x + w / 2, y + barBoxH + gap + digitSize / 2)
+    ctx.restore()
+    return true
+  }
+  const paint = (moduleWidth: number) => {
+    const canvas = document.createElement('canvas')
     JsBarcode(canvas, barcode, {
       format: 'EAN13',
-      width: 2,
-      height: Math.max(20, Math.round(h * 0.7)),
+      width: moduleWidth,
+      height: barHeight,
       displayValue: true,
-      fontSize: Math.max(10, Math.round(h * 0.16)),
+      fontSize,
       margin: 0,
       background: '#ffffff',
       lineColor: '#000000',
       flat: true,
     })
+    return canvas
+  }
+  let canvas: HTMLCanvasElement
+  try {
+    canvas = paint(2)
   } catch {
     ctx.restore()
     return false
@@ -412,8 +477,249 @@ export function renderSheet(template: Pick<LabelTemplate, 'size' | 'blocks'>, pa
 }
 
 export function renderSystemCombined(page: SheetPage): HTMLCanvasElement {
-  const blocks = defaultBlocks('58x40', 'combined')
-  return renderSheet({ size: '58x40', blocks }, page).canvas
+  const sheet = labelSizeMm('58x40')
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(sheet.w * PX_PER_MM)
+  canvas.height = Math.round(sheet.h * PX_PER_MM)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Браузер не смог подготовить лист печати')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.fillStyle = '#111111'
+  ctx.textBaseline = 'top'
+  const px = (mm: number) => mm * PX_PER_MM
+  const margin = 1.3
+  const barcodeX = 1.6
+  const barcodeY = 1.15
+  const barcodeW = 27
+  const barcodeH = 10.8
+  ctx.save()
+  ctx.textBaseline = 'alphabetic'
+  drawBarcodeGraphic(
+    ctx,
+    px(barcodeX),
+    px(barcodeY),
+    px(barcodeW),
+    px(barcodeH),
+    page.goods.barcode,
+    Boolean(page.placeholder),
+    { textRatio: 2 / barcodeH, fillWidth: true },
+  )
+  ctx.restore()
+
+  const careOrder: Array<keyof SheetIcons> = ['wash', 'noBleach', 'noTumble', 'iron', 'dryClean']
+  const care = careOrder.filter((key) => page.goods.icons[key])
+  const eac = page.goods.icons.eac
+  const eacSize = eac ? 5.2 : 0
+  const topBandY = 1.7
+  const numberW = page.number ? 3.2 : 0
+  const rowRight = sheet.w - margin - numberW
+  let cursor = barcodeX + barcodeW + 0.5
+  if (eac) {
+    drawIcon(ctx, 'eac', px(cursor), px(topBandY), px(eacSize))
+    cursor += eacSize + 0.4
+  }
+  const iconGap = 0.28
+  const iconRoom = rowRight - cursor - iconGap * Math.max(0, care.length - 1)
+  const iconSize = care.length > 0 ? Math.min(eac ? eacSize * 0.78 : 4.2, iconRoom / care.length) : 0
+  const bandH = eac ? eacSize : iconSize
+  const iconY = topBandY + Math.max(0, (bandH - iconSize) / 2)
+  care.forEach((key, index) => {
+    drawIcon(ctx, key, px(cursor + index * (iconSize + iconGap)), px(iconY), px(iconSize))
+  })
+  if (page.number) {
+    const numberSize = Math.round(px(2.6))
+    ctx.fillStyle = '#111111'
+    ctx.font = `700 ${numberSize}px Arial`
+    ctx.textAlign = 'right'
+    ctx.fillText(String(page.number), canvas.width - px(margin), px(iconY + Math.max(0, (iconSize - numberSize / PX_PER_MM) / 2)))
+    ctx.textAlign = 'left'
+  }
+
+  const matrixX = 36.6
+  const bodyY = 12.7
+  const leftW = matrixX - margin - 0.7
+  const body = Math.round(px(1.5))
+  const nameSize = Math.round(px(1.85))
+  const country = page.goods.country.trim()
+  const made = !country ? '' : /^сделано\b/i.test(country) ? country : `Сделано в ${country}`
+  const textTop = px(barcodeY + barcodeH)
+  const textBottom = canvas.height - px(0.8)
+  const lineHeights: number[] = []
+  if (page.goods.name.trim()) lineHeights.push(nameSize)
+  const fields: Array<[string, string, number]> = [
+    ['Артикул: ', page.goods.article, 1],
+    ['Цвет: ', page.goods.color, 1],
+    ['Размер: ', page.goods.size, 1],
+    ['Бренд: ', page.goods.brand, 1],
+    ['Состав: ', page.goods.composition, 2],
+  ]
+  if (made) lineHeights.push(body)
+  fields.forEach(([label, value, maxLines]) => {
+    const count = labeledLineCount(ctx, label, value, body, px(leftW), maxLines)
+    for (let i = 0; i < count; i += 1) lineHeights.push(body)
+  })
+  const supplierLines = labeledLineCount(ctx, 'Поставщик: ', page.goods.supplier, body, px(leftW), 2)
+  const addressLines = labeledLineCount(ctx, 'Адрес: ', page.goods.address, body, px(leftW), 2)
+  for (let i = 0; i < supplierLines + addressLines; i += 1) lineHeights.push(body)
+  const used = lineHeights.reduce((sum, height) => sum + height, 0)
+  const gap = lineHeights.length > 0 ? Math.max(1, (textBottom - textTop - used) / (lineHeights.length + 1)) : 0
+  let y = textTop + gap
+  y = paintLine(ctx, page.goods.name, px(margin), y, nameSize, true, px(leftW), 1, gap)
+  y = paintLabeled(ctx, 'Артикул: ', page.goods.article, px(margin), y, body, px(leftW), 1, gap)
+  y = paintLabeled(ctx, 'Цвет: ', page.goods.color, px(margin), y, body, px(leftW), 1, gap)
+  y = paintLabeled(ctx, 'Размер: ', page.goods.size, px(margin), y, body, px(leftW), 1, gap)
+  y = paintLabeled(ctx, 'Бренд: ', page.goods.brand, px(margin), y, body, px(leftW), 1, gap)
+  y = paintLabeled(ctx, 'Состав: ', page.goods.composition, px(margin), y, body, px(leftW), 2, gap)
+  y = paintLine(ctx, made, px(margin), y, body, true, px(leftW), 1, gap)
+  y = paintLabeled(ctx, 'Поставщик: ', page.goods.supplier, px(margin), y, body, px(leftW), 2, gap)
+  paintLabeled(ctx, 'Адрес: ', page.goods.address, px(margin), y, body, px(leftW), 2, gap)
+
+  const rightX = px(matrixX)
+  const rightW = canvas.width - rightX - px(margin)
+  let matrixY = px(page.goods.date ? bodyY : 9.1)
+  if (page.goods.date) {
+    ctx.fillStyle = '#111111'
+    ctx.font = `400 ${body}px Arial`
+    ctx.fillText('Дата производства:', rightX, px(9.05))
+    ctx.font = `700 ${body}px Arial`
+    ctx.fillText(page.goods.date, rightX, px(9.05) + body * 1.35)
+  }
+  if (page.code?.code) {
+    const mark = kizMarkImage(page.code.code)
+    const codeSize = Math.round(body * 0.95)
+    const textH = codeSize * 2.35
+    const size = Math.min(rightW, canvas.height - matrixY - textH - px(margin))
+    const left = rightX + (rightW - size) / 2
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(mark.image, left, matrixY, size, size)
+    ctx.fillStyle = '#111111'
+    ctx.font = `700 ${codeSize}px Arial`
+    ctx.textAlign = 'center'
+    const center = left + size / 2
+    ctx.fillText(mark.gtin ? `01${mark.gtin}` : '', center, matrixY + size + codeSize * 0.15)
+    ctx.fillText(mark.serial, center, matrixY + size + codeSize * 1.25)
+    ctx.textAlign = 'left'
+  }
+  return canvas
+}
+
+function drawIcon(ctx: CanvasRenderingContext2D, key: keyof SheetIcons, x: number, y: number, size: number) {
+  const image = iconImages[key]
+  if (image && image.complete && image.naturalWidth > 0) {
+    ctx.drawImage(image, x, y, size, size)
+    return
+  }
+  ctx.strokeStyle = '#111'
+  ctx.lineWidth = 1
+  ctx.strokeRect(x, y, size, size)
+}
+
+function paintLine(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, bold: boolean, maxW: number, maxLines: number, gap: number): number {
+  const value = text.trim()
+  if (!value) return y
+  ctx.fillStyle = '#111111'
+  ctx.font = `${bold ? 700 : 400} ${size}px Arial`
+  ctx.textAlign = 'left'
+  const lines = wrapLines(ctx, value, maxW).slice(0, maxLines)
+  lines.forEach((line, index) => {
+    const shown = index === maxLines - 1 && wrapLines(ctx, value, maxW).length > maxLines ? fitLine(ctx, line, maxW) : line
+    ctx.fillText(shown, x, y)
+    y += size + gap
+  })
+  return y
+}
+
+function labeledLineCount(ctx: CanvasRenderingContext2D, label: string, value: string, size: number, maxW: number, maxLines: number): number {
+  const clean = value.trim()
+  if (!clean) return 0
+  ctx.font = `400 ${size}px Arial`
+  const labelW = ctx.measureText(label).width
+  ctx.font = `700 ${size}px Arial`
+  if (maxLines === 1 || labelW + ctx.measureText(clean).width <= maxW) return 1
+  const words = clean.split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let line = ''
+  const firstLimit = Math.max(8, maxW - labelW)
+  words.forEach((word) => {
+    const next = line ? `${line} ${word}` : word
+    ctx.font = `700 ${size}px Arial`
+    const limit = lines.length === 0 ? firstLimit : maxW
+    if (ctx.measureText(next).width <= limit) line = next
+    else {
+      if (line) lines.push(line)
+      line = word
+    }
+  })
+  if (line) lines.push(line)
+  return Math.max(1, Math.min(maxLines, lines.length))
+}
+
+function paintLabeled(ctx: CanvasRenderingContext2D, label: string, value: string, x: number, y: number, size: number, maxW: number, maxLines: number, gap: number): number {
+  const clean = value.trim()
+  if (!clean) return y
+  ctx.fillStyle = '#111111'
+  ctx.textAlign = 'left'
+  ctx.font = `400 ${size}px Arial`
+  const labelW = ctx.measureText(label).width
+  ctx.font = `700 ${size}px Arial`
+  const valueW = ctx.measureText(clean).width
+  if (maxLines === 1 || labelW + valueW <= maxW) {
+    ctx.font = `400 ${size}px Arial`
+    ctx.fillText(label, x, y)
+    ctx.font = `700 ${size}px Arial`
+    ctx.fillText(fitLine(ctx, clean, Math.max(8, maxW - labelW)), x + labelW, y)
+    return y + size + gap
+  }
+  const words = clean.split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let line = ''
+  const firstLimit = Math.max(8, maxW - labelW)
+  words.forEach((word) => {
+    const next = line ? `${line} ${word}` : word
+    ctx.font = `700 ${size}px Arial`
+    const limit = lines.length === 0 ? firstLimit : maxW
+    if (ctx.measureText(next).width <= limit) line = next
+    else {
+      if (line) lines.push(line)
+      line = word
+    }
+  })
+  if (line) lines.push(line)
+  const shown = lines.slice(0, maxLines)
+  if (lines.length > maxLines && shown.length > 0) {
+    ctx.font = `700 ${size}px Arial`
+    shown[shown.length - 1] = fitLine(ctx, shown[shown.length - 1], maxW)
+  }
+  shown.forEach((part, index) => {
+    if (index === 0) {
+      ctx.font = `400 ${size}px Arial`
+      ctx.fillText(label, x, y)
+      ctx.font = `700 ${size}px Arial`
+      ctx.fillText(part, x + labelW, y)
+    } else {
+      ctx.font = `700 ${size}px Arial`
+      ctx.fillText(part, x, y)
+    }
+    y += size + gap
+  })
+  return y
+}
+
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let line = ''
+  words.forEach((word) => {
+    const next = line ? `${line} ${word}` : word
+    if (ctx.measureText(next).width <= maxW) line = next
+    else {
+      if (line) lines.push(line)
+      line = word
+    }
+  })
+  if (line) lines.push(line)
+  return lines
 }
 
 export function openPdfTab(pdf: jsPDF, preview: Window | null = null): void {

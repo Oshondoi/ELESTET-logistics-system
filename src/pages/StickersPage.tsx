@@ -8,8 +8,9 @@ import { DeleteConfirmModal } from '../components/ui/DeleteConfirmModal'
 import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { downloadStickerPdf, previewStickerPdf } from '../lib/stickerPdf'
-import { goodsFromSticker, pagesToPdf, renderSheet, type LabelTemplate } from '../lib/labelSheet'
-import { fetchLabelTemplates } from '../services/labelTemplateService'
+import { goodsFromSticker, openPdfTab, pagesToPdf, renderSheet, renderSystemCombined, type LabelTemplate } from '../lib/labelSheet'
+import { fetchLabelTemplates, linkedBarcode } from '../services/labelTemplateService'
+import type { PrintCode } from '../services/kizCacheService'
 import { LabelConstructor } from '../components/stickers/LabelConstructor'
 import { generateEAN13 } from '../lib/ean13'
 import { fetchProducts, triggerSync } from '../services/productService'
@@ -305,12 +306,19 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     else apply()
   }
   const [barcodeTemplates, setBarcodeTemplates] = useState<LabelTemplate[]>([])
+  const [combinedTemplates, setCombinedTemplates] = useState<LabelTemplate[]>([])
   const printSheetRef = useRef<LabelTemplate | null>(null)
   useEffect(() => {
     if (!activeAccountId) return
     void fetchLabelTemplates(activeAccountId)
-      .then((list) => setBarcodeTemplates(list.filter((item) => item.mode === 'barcode')))
-      .catch(() => setBarcodeTemplates([]))
+      .then((list) => {
+        setBarcodeTemplates(list.filter((item) => item.mode === 'barcode'))
+        setCombinedTemplates(list.filter((item) => item.mode === 'combined'))
+      })
+      .catch(() => {
+        setBarcodeTemplates([])
+        setCombinedTemplates([])
+      })
   }, [activeAccountId, activeTab])
   emitPdf.current = (items, kind) => {
     const template = printSheetRef.current
@@ -398,6 +406,10 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     showColorTabs: boolean
     allowCreateBundle: boolean
     isBundle: boolean
+    templateList?: LabelTemplate[]
+    hideSellerArticle?: boolean
+    lockWbFields?: boolean
+    lockSize?: boolean
     onPrint: (stickers: StickerTemplate[]) => void
   } | null
   const [printSetup, setPrintSetup] = useState<PrintSetupState>(null)
@@ -676,18 +688,107 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
       startUnchecked?: boolean
       allowCreateBundle?: boolean
       isBundle?: boolean
+      templateList?: LabelTemplate[]
+      hideSellerArticle?: boolean
+      lockWbFields?: boolean
+      lockSize?: boolean
+      groups?: StickerPrintGroupDraft[]
       onPrint: (stickers: StickerTemplate[]) => void
     },
   ) => {
-    if (templates.length === 0) return
+    if (templates.length === 0 && !options.groups?.length) return
     const isBundle = Boolean(options.isBundle)
     setPrintSetup({
       title: options.title ?? 'Настройка печати',
-      groups: buildPrintGroups(templates, options.startUnchecked, isBundle),
+      groups: options.groups ?? buildPrintGroups(templates, options.startUnchecked, isBundle),
       showColorTabs: Boolean(options.showColorTabs),
       allowCreateBundle: Boolean(options.allowCreateBundle),
       isBundle,
+      templateList: options.templateList,
+      hideSellerArticle: options.hideSellerArticle,
+      lockWbFields: options.lockWbFields,
+      lockSize: options.lockSize,
       onPrint: options.onPrint,
+    })
+  }
+
+  const openKizCombinedPrint = async (storeId: string, gtin: string, codes: PrintCode[]) => {
+    const barcode = await linkedBarcode(storeId, gtin)
+    if (!barcode) {
+      showToast('Сначала свяжите штрихкод товара с этим GTIN. Кнопка «Связать» на вкладке КИЗы.', 'error')
+      return
+    }
+    const key = barcode.replace(/\D/g, '')
+    let products = storeId === selectedStoreId ? importProducts : []
+    if (products.length === 0) products = await fetchProducts(storeId)
+    const product = products.find((item) => getSizeRowsImp(item).some((row) => row.barcode !== '—' && row.barcode.replace(/\D/g, '') === key))
+    const row = product ? getSizeRowsImp(product).find((item) => item.barcode !== '—' && item.barcode.replace(/\D/g, '') === key) : undefined
+    if (!product || !row) {
+      showToast('Штрихкод этой связки не найден в импорте WB этого магазина.', 'error')
+      return
+    }
+    const store = stores.find((item) => item.id === storeId)
+    const sizeSticker: StickerTemplate = {
+      id: row.rowKey,
+      account_id: '',
+      barcode: row.barcode,
+      name: importCustomNames.get(product.id) ?? product.name ?? product.vendor_code ?? row.barcode,
+      composition: product.composition ?? null,
+      article: String(product.nm_id),
+      seller_article: product.vendor_code,
+      brand: product.brand ?? null,
+      size: row.techSize !== '—' ? row.techSize : null,
+      color: product.color ?? null,
+      supplier: store?.supplier_full ?? store?.supplier ?? null,
+      supplier_address: store?.address ?? null,
+      production_date: globalProductionDate || null,
+      country: product.country ?? store?.country ?? '',
+      copies: 1,
+      icon_wash: globalIcons.wash,
+      icon_iron: globalIcons.iron,
+      icon_no_bleach: globalIcons.no_bleach,
+      icon_no_tumble_dry: globalIcons.no_tumble_dry,
+      icon_dry_clean: globalIcons.dry_clean,
+      icon_eac: globalIcons.eac,
+      created_at: '',
+      store_id: storeId,
+      product_id: product.id,
+      nm_id: product.nm_id,
+      available_colors: getWbColors(product.color),
+    }
+    openPrintSettings([sizeSticker], {
+      title: 'Настройка печати',
+      templateList: combinedTemplates,
+      hideSellerArticle: true,
+      lockWbFields: true,
+      lockSize: true,
+      onPrint: (configured) => {
+        const source = configured[0]
+        const preview = window.open('', '_blank')
+        if (!source) {
+          preview?.close()
+          return
+        }
+        const template = printSheetRef.current
+        const goods = goodsFromSticker({ ...source, show_seller_article: false })
+        const copies = Math.max(1, source.copies || 1)
+        try {
+          const pages: HTMLCanvasElement[] = []
+          for (const code of codes) {
+            for (let copy = 0; copy < copies; copy += 1) {
+              const page = { goods, code, number: pages.length + 1 }
+              const blocks = template?.blocks.filter((block) => block.type !== 'sellerArticle') ?? []
+              pages.push(template
+                ? renderSheet({ size: template.size, blocks }, page).canvas
+                : renderSystemCombined(page))
+            }
+          }
+          openPdfTab(pagesToPdf(template?.size ?? '58x40', pages), preview)
+        } catch (reason) {
+          preview?.close()
+          showToast(reason instanceof Error ? reason.message : 'Не удалось подготовить печать.', 'error')
+        }
+      },
     })
   }
 
@@ -948,13 +1049,6 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
       </div>
       <div className="flex min-h-0 flex-1 flex-col bg-white">
 
-      {mainTab === 'stickers2' && (
-        <KizPage stores={stores} selectedStoreId={selectedStoreId} onStoreChange={onStoreChange} isAdmin={isAdmin} canManage={canManage} canManageLinks={canManageLinks} canDisconnectTeksher={canDisconnectTeksher} />
-      )}
-
-      {isAdmin && mainTab === 'stickers3' && <div className="elestet-inset flex min-h-0 flex-1 flex-col py-4"><KizGuidePage /></div>}
-
-      {mainTab === 'stickers' && <div className="pb-4">
       {printSetup && (
         <StickerPrintSettingsModal
           open
@@ -966,18 +1060,30 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
           isBundle={printSetup.isBundle}
           hasOwnSettings={printSetup.groups.some((group) => Boolean(group.productId && productPrintOverrides.has(group.productId)))}
           canRemember={canManage}
+          hideSellerArticle={printSetup.hideSellerArticle}
+          lockWbFields={printSetup.lockWbFields}
+          lockSize={printSetup.lockSize}
           onClose={() => setPrintSetup(null)}
           onRemember={rememberPrintGroups}
           onCreateBundle={openBundleCreatorFromPrint}
-          sheets={barcodeTemplates.map((template) => ({ id: template.id, name: template.name }))}
+          sheets={(printSetup.templateList ?? barcodeTemplates).map((template) => ({ id: template.id, name: template.name }))}
           onPrint={(configured, sheetId) => {
-            printSheetRef.current = barcodeTemplates.find((template) => template.id === sheetId) ?? null
+            const templates = printSetup.templateList ?? barcodeTemplates
+            printSheetRef.current = templates.find((template) => template.id === sheetId) ?? null
             const action = printSetup.onPrint
             setPrintSetup(null)
             action(configured)
           }}
         />
       )}
+
+      {mainTab === 'stickers2' && (
+        <KizPage stores={stores} selectedStoreId={selectedStoreId} onStoreChange={onStoreChange} isAdmin={isAdmin} canManage={canManage} canManageLinks={canManageLinks} canDisconnectTeksher={canDisconnectTeksher} onCombinedPrint={openKizCombinedPrint} />
+      )}
+
+      {isAdmin && mainTab === 'stickers3' && <div className="elestet-inset flex min-h-0 flex-1 flex-col py-4"><KizGuidePage /></div>}
+
+      {mainTab === 'stickers' && <div className="pb-4">
       {/* ── Pre-print модал: проверка незаполненных полей ── */}
       {prePrintModal && (() => {
         const missing = getMissingFields(prePrintModal.stickers)
@@ -1426,7 +1532,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
                               if (s.length > BULK_PDF_WARN_THRESHOLD) {
                                 showToast(`Выбрано ${s.length} стикеров — генерация может занять некоторое время`, 'info')
                               }
-                              openPrintSettings(s, { showColorTabs: true, onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'preview')) })
+                              openPrintSettings(s, { showColorTabs: true, lockWbFields: true, onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'preview')) })
                             }}
                               className="flex h-7 w-7 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                             >
@@ -1443,7 +1549,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
                               if (s.length > BULK_PDF_WARN_THRESHOLD) {
                                 showToast(`Выбрано ${s.length} стикеров — генерация может занять некоторое время`, 'info')
                               }
-                              openPrintSettings(s, { showColorTabs: true, onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'file')) })
+                              openPrintSettings(s, { showColorTabs: true, lockWbFields: true, onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'file')) })
                             }}
                               className="flex h-7 w-7 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                             >
@@ -1596,6 +1702,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
                                       title: `Печать товара ${product.nm_id}`,
                                       startUnchecked: true,
                                       allowCreateBundle: true,
+                                      lockWbFields: true,
                                       onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'preview')),
                                     })}
                                     className="flex h-7 w-7 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
@@ -1611,6 +1718,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
                                       title: `Печать товара ${product.nm_id}`,
                                       startUnchecked: true,
                                       allowCreateBundle: true,
+                                      lockWbFields: true,
                                       onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'file')),
                                     })}
                                     className="flex h-7 w-7 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
@@ -1701,7 +1809,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
                                                   <button
                                                     type="button"
                                                     title="Открыть стикер для печати"
-                                                    onClick={(e) => { e.stopPropagation(); openPrintSettings([tempSticker], { onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'preview')) }) }}
+                                                    onClick={(e) => { e.stopPropagation(); openPrintSettings([tempSticker], { lockWbFields: true, onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'preview')) }) }}
                                                     className="flex h-7 w-7 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
                                                   >
                                                     <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -1711,7 +1819,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
                                                   <button
                                                     type="button"
                                                     title="Скачать PDF"
-                                                    onClick={(e) => { e.stopPropagation(); openPrintSettings([tempSticker], { onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'file')) }) }}
+                                                    onClick={(e) => { e.stopPropagation(); openPrintSettings([tempSticker], { lockWbFields: true, onPrint: (configured) => previewWithCheck(configured, (items) => emitPdf.current(items, 'file')) }) }}
                                                     className="flex h-7 w-7 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
                                                   >
                                                     <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.9">

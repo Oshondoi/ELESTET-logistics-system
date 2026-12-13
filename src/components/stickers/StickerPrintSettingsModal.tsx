@@ -48,6 +48,9 @@ interface Props {
   isBundle?: boolean
   hasOwnSettings?: boolean
   canRemember?: boolean
+  hideSellerArticle?: boolean
+  lockWbFields?: boolean
+  lockSize?: boolean
   onClose: () => void
   onRemember: (groups: StickerPrintGroupDraft[], action: 'product' | 'all' | 'release-own' | 'release-all') => Promise<void>
   onPrint: (stickers: StickerTemplate[], sheetId: string | null) => void
@@ -85,6 +88,7 @@ export function groupsToStickers(groups: StickerPrintGroupDraft[]): StickerTempl
 }
 
 const fieldClass = 'h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100'
+const lockedFieldClass = 'h-10 w-full cursor-default rounded-xl border border-slate-100 bg-slate-100 px-3 text-sm font-medium text-slate-700 outline-none'
 const localToday = () => {
   const now = new Date()
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -95,7 +99,7 @@ function chosenColors(group: StickerPrintGroupDraft): string[] {
   return group.availableColors.filter((color) => picked.has(color.toLocaleLowerCase('ru-RU')))
 }
 
-export function StickerPrintSettingsModal({ open, title, groups: initialGroups, showColorTabs = false, allowCreateBundle = false, applyToAll = false, isBundle = false, hasOwnSettings = false, canRemember = true, onClose, onRemember, onPrint, sheets = [], onCreateBundle }: Props) {
+export function StickerPrintSettingsModal({ open, title, groups: initialGroups, showColorTabs = false, allowCreateBundle = false, applyToAll = false, isBundle = false, hasOwnSettings = false, canRemember = true, hideSellerArticle = false, lockWbFields = false, lockSize = false, onClose, onRemember, onPrint, sheets = [], onCreateBundle }: Props) {
   const [groups, setGroups] = useState<StickerPrintGroupDraft[]>(initialGroups)
   const [activeKey, setActiveKey] = useState(initialGroups[0]?.key ?? '')
   const [isRemembering, setIsRemembering] = useState(false)
@@ -179,14 +183,16 @@ export function StickerPrintSettingsModal({ open, title, groups: initialGroups, 
 
             <label>
               <span className="mb-1 flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" checked={group.showWbArticle} onChange={(e) => patchShared({ showWbArticle: e.target.checked })} className="accent-blue-600" /> Артикул WB</span>
-              <input className={fieldClass} value={group.article} onChange={(e) => patchGroup({ article: e.target.value })} />
+              <input className={lockWbFields ? lockedFieldClass : fieldClass} value={group.article} readOnly={lockWbFields} title={lockWbFields ? 'Артикул WB берётся из Wildberries' : undefined} onChange={(e) => patchGroup({ article: e.target.value })} />
             </label>
-            <label>
-              <span className="mb-1 flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" checked={group.showSellerArticle} onChange={(e) => patchShared({ showSellerArticle: e.target.checked })} className="accent-blue-600" /> Артикул продавца</span>
-              <input className={fieldClass} value={group.sellerArticle} onChange={(e) => patchGroup({ sellerArticle: e.target.value })} />
-            </label>
+            {!hideSellerArticle && (
+              <label>
+                <span className="mb-1 flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" checked={group.showSellerArticle} onChange={(e) => patchShared({ showSellerArticle: e.target.checked })} className="accent-blue-600" /> Артикул продавца</span>
+                <input className={fieldClass} value={group.sellerArticle} onChange={(e) => patchGroup({ sellerArticle: e.target.value })} />
+              </label>
+            )}
 
-            <label><span className="mb-1 block text-xs font-medium text-slate-500">Бренд</span><input className={fieldClass} value={group.brand} onChange={(e) => patchGroup({ brand: e.target.value })} /></label>
+            <label><span className="mb-1 block text-xs font-medium text-slate-500">Бренд</span><input className={lockWbFields ? lockedFieldClass : fieldClass} value={group.brand} readOnly={lockWbFields} title={lockWbFields ? 'Бренд берётся из Wildberries' : undefined} onChange={(e) => patchGroup({ brand: e.target.value })} /></label>
             {group.availableColors.length > 0 ? (
               <div>
                 <span className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
@@ -260,22 +266,24 @@ export function StickerPrintSettingsModal({ open, title, groups: initialGroups, 
           <div className="mt-5 rounded-2xl border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
               <span className="text-sm font-semibold text-slate-800">Размеры и количество</span>
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-                <input
-                  type="checkbox"
-                  checked={allSizesChecked}
-                  ref={(input) => { if (input) input.indeterminate = someSizesChecked && !allSizesChecked }}
-                  onChange={(event) => patchGroup({ sizes: group.sizes.map((size) => ({ ...size, checked: event.target.checked })) })}
-                  className="h-4 w-4 accent-blue-600"
-                />
-                Все размеры
-              </label>
+              {!lockSize && (
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={allSizesChecked}
+                    ref={(input) => { if (input) input.indeterminate = someSizesChecked && !allSizesChecked }}
+                    onChange={(event) => patchGroup({ sizes: group.sizes.map((size) => ({ ...size, checked: event.target.checked })) })}
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                  Все размеры
+                </label>
+              )}
             </div>
             <div className="divide-y divide-slate-100">
               {group.sizes.map((size) => (
-                <div key={size.key} className={`grid grid-cols-[auto_minmax(70px,1fr)_minmax(150px,2fr)_90px] items-center gap-3 px-4 py-3 ${size.checked ? 'bg-blue-50/40' : ''}`}>
-                  <input type="checkbox" checked={size.checked} onChange={(e) => patchSize(size.key, { checked: e.target.checked })} className="h-4 w-4 accent-blue-600" />
-                  <input value={size.size} onChange={(e) => patchSize(size.key, { size: e.target.value })} className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm font-bold text-slate-900 outline-none focus:border-blue-400" aria-label="Размер" />
+                <div key={size.key} className={`grid items-center gap-3 px-4 py-3 ${lockSize ? 'grid-cols-[minmax(70px,1fr)_minmax(150px,2fr)_90px]' : 'grid-cols-[auto_minmax(70px,1fr)_minmax(150px,2fr)_90px]'} ${size.checked ? 'bg-blue-50/40' : ''}`}>
+                  {!lockSize && <input type="checkbox" checked={size.checked} onChange={(e) => patchSize(size.key, { checked: e.target.checked })} className="h-4 w-4 accent-blue-600" />}
+                  <input value={size.size} readOnly={lockSize} title={lockSize ? 'В операции один размер' : undefined} onChange={(e) => patchSize(size.key, { size: e.target.value })} className={`h-9 rounded-lg border px-2 text-sm font-bold outline-none ${lockSize ? 'cursor-default border-slate-100 bg-slate-100 text-slate-700' : 'border-slate-200 bg-white text-slate-900 focus:border-blue-400'}`} aria-label="Размер" />
                   <input value={size.barcode} readOnly className="h-9 rounded-lg border border-slate-100 bg-slate-100 px-2 font-mono text-xs text-slate-500" title="Баркод нельзя изменить" />
                   <input type="number" min={1} max={999} value={size.copies} disabled={!size.checked} onChange={(e) => patchSize(size.key, { copies: Math.max(1, Number(e.target.value) || 1) })} className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-center text-sm font-semibold text-slate-900 disabled:bg-slate-100" aria-label="Количество" />
                 </div>

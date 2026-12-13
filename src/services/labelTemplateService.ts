@@ -136,17 +136,34 @@ function productText(product: Record<string, unknown> | null, keys: string[]): s
   return ''
 }
 
+function gtinKey(value: string): string {
+  const digits = value.replace(/\D/g, '')
+  return digits ? digits.padStart(14, '0') : ''
+}
+
+export async function linkedBarcode(storeId: string, gtin: string): Promise<string> {
+  const wanted = gtinKey(gtin)
+  if (!storeId || !wanted) return ''
+  const client = db()
+  for (let from = 0; from < 100000; from += 1000) {
+    const { data, error } = await client
+      .from('fulfillment_product_gtin_links')
+      .select('gtin,wb_barcode')
+      .eq('store_id', storeId)
+      .eq('active', true)
+      .range(from, from + 999)
+    if (error) throw new Error('Не удалось прочитать связку штрихкода.')
+    const rows = (data ?? []) as Array<{ gtin?: string | null; wb_barcode?: string | null }>
+    const hit = rows.find((row) => gtinKey(String(row.gtin ?? '')) === wanted && String(row.wb_barcode ?? '').trim())
+    if (hit?.wb_barcode) return String(hit.wb_barcode).trim()
+    if (rows.length < 1000) break
+  }
+  return ''
+}
+
 export async function goodsForPrint(storeId: string, gtin: string, product: Record<string, unknown> | null): Promise<{ goods: SheetGoods; linked: boolean }> {
   const client = db()
-  const { data: link } = await client
-    .from('fulfillment_product_gtin_links')
-    .select('wb_barcode')
-    .eq('store_id', storeId)
-    .eq('gtin', gtin)
-    .eq('active', true)
-    .limit(1)
-    .maybeSingle()
-  const barcode = String(link?.wb_barcode ?? '')
+  const barcode = await linkedBarcode(storeId, gtin)
   let sticker: StickerTemplate | null = null
   if (barcode) {
     const { data } = await client.from('sticker_templates').select('*').eq('store_id', storeId).eq('barcode', barcode).limit(1).maybeSingle()

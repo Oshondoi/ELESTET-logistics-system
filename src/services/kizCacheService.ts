@@ -26,6 +26,7 @@ export type CachedOperation = {
   createdDate?: string
   productGroupCode?: string | null
   product: Record<string, unknown> | null
+  applyAwaiting?: boolean | null
 }
 
 export type PrintCode = {
@@ -191,6 +192,19 @@ function cachedOperation(row: Record<string, unknown>): CachedOperation {
     createdDate: (row.created_date as string | null) ?? undefined,
     productGroupCode: (row.product_group_code as string | null) ?? null,
     product: (row.product as Record<string, unknown> | null) ?? null,
+    applyAwaiting: row.apply_awaiting === true ? true : row.apply_awaiting === false ? false : null,
+  }
+}
+
+export async function checkApplyBatch(storeId: string): Promise<{ checked: number; saved: number; remaining: number }> {
+  const payload = await teksherInvoke({
+    store_id: storeId,
+    action: 'check_apply_batch',
+  })
+  return {
+    checked: Number(payload.checked ?? 0),
+    saved: Number(payload.saved ?? 0),
+    remaining: Number(payload.remaining ?? 0),
   }
 }
 

@@ -371,6 +371,19 @@ async function emissionAwaitingApply(token: string, operationId: string): Promis
   return flag
 }
 
+async function rememberApplyAwaiting(
+  svc: ReturnType<typeof createClient>,
+  storeId: string,
+  operationId: string,
+  waiting: boolean,
+): Promise<boolean> {
+  const { error } = await svc.from('teksher_operations')
+    .update({ apply_awaiting: waiting })
+    .eq('store_id', storeId)
+    .eq('operation_id', operationId)
+  return !error
+}
+
 function explicitReadyFlag(text: string): boolean | null {
   let parsed: unknown
   try {
@@ -1241,10 +1254,41 @@ Deno.serve(async (req: Request) => {
     const orderId = firstText(body.orderId)
     if (!orderId) return err('orderId обязателен')
     try {
-      return ok({ ready: await emissionAwaitingApply(token, orderId) })
+      const ready = await emissionAwaitingApply(token, orderId)
+      await rememberApplyAwaiting(svc, store_id, orderId, ready)
+      return ok({ ready })
     } catch (reason) {
       return err(reason instanceof Error ? reason.message : 'Не удалось проверить заказ в Teksher.')
     }
+  }
+
+  // One hundred emission orders from our database. Unknown answers first,
+  // then orders still waiting. A saved "already applied" answer stays put.
+  if (action === 'check_apply_batch') {
+    const { data: picked, error: pickError } = await svc.rpc('next_apply_checks', {
+      p_store_id: store_id,
+      p_limit: 100,
+    })
+    if (pickError) return err('Не удалось прочитать очередь нанесения.')
+    const ids = ((picked ?? []) as Array<{ operation_id?: string | null }>)
+      .map((row) => String(row.operation_id ?? '').trim())
+      .filter(Boolean)
+    let saved = 0
+    for (let index = 0; index < ids.length; index += 8) {
+      const chunk = ids.slice(index, index + 8)
+      const wrote = await Promise.all(chunk.map(async (operationId) => {
+        try {
+          const waiting = await emissionAwaitingApply(token, operationId)
+          return await rememberApplyAwaiting(svc, store_id, operationId, waiting)
+        } catch {
+          return false
+        }
+      }))
+      saved += wrote.filter(Boolean).length
+    }
+    const { data: left, error: leftError } = await svc.rpc('count_apply_checks', { p_store_id: store_id })
+    if (leftError) return err('Проверка прошла, но очередь не посчиталась.')
+    return ok({ checked: ids.length, saved, remaining: Number(left ?? 0) })
   }
 
   // ── action: resolve_emission_product ──────────────────────────────────────

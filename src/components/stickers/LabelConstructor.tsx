@@ -159,7 +159,8 @@ export function LabelConstructor({
   useEffect(() => {
     const canvas = previewRef.current
     if (!draft || !canvas) return
-    const drawn = renderSheet(draft, examplePage())
+    const blocks = draft.mode === 'combined' ? draft.blocks.filter((block) => block.type !== 'sellerArticle') : draft.blocks
+    const drawn = renderSheet({ ...draft, blocks }, examplePage())
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     canvas.width = drawn.canvas.width
