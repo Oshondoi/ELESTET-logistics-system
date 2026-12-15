@@ -362,6 +362,15 @@ button:focus-visible {
   color: #94a3b8;
 }
 
+input[type='date'].elestet-store-button {
+  display: block;
+  width: auto;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: #1e293b;
+}
+
 .elestet-store-button.is-open {
   border-color: #3b82f6;
   box-shadow: 0 0 0 1px #3b82f6;

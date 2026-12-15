@@ -774,9 +774,7 @@ function App() {
     if ((activePage === "admin" || activePage === "glossary") && !isSupport)
       return "home";
     if (
-      (activePage === "diary" ||
-        activePage === "finance_report" ||
-        activePage === "promotion") &&
+      (activePage === "diary" || activePage === "promotion") &&
       !isSupport
     )
       return "home";
@@ -1406,9 +1404,7 @@ function App() {
             onAdminClick={() => setActivePage("admin")}
             onGlossaryClick={() => setActivePage("glossary")}
             onDiaryClick={isAdmin ? () => setActivePage("diary") : undefined}
-            onFinanceReportClick={
-              isAdmin ? () => setActivePage("finance_report") : undefined
-            }
+            onFinanceReportClick={() => setActivePage("finance_report")}
             onPromotionClick={
               isAdmin ? () => setActivePage("promotion") : undefined
             }
@@ -1517,7 +1513,7 @@ function App() {
               );
             })()}
 
-          <div className={effectivePage === "propertie" ? "flex min-h-0 flex-1 flex-col bg-white" : effectivePage === "calendar" ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 lg:p-4" : effectivePage === "stickers" ? "flex min-h-0 flex-1 flex-col overflow-y-scroll" : "flex-1 overflow-y-scroll p-2 sm:p-3 lg:p-4"}>
+          <div className={effectivePage === "propertie" ? "flex min-h-0 flex-1 flex-col bg-white" : effectivePage === "calendar" ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 lg:p-4" : effectivePage === "stickers" || effectivePage === "finance_report" ? "flex min-h-0 flex-1 flex-col overflow-y-scroll" : "flex-1 overflow-y-scroll p-2 sm:p-3 lg:p-4"}>
             {!isLoading && !error ? (
               effectivePage === "home" ? (
                 <HomePage
@@ -1834,10 +1830,7 @@ function App() {
                   userName={profileUserName || (session?.user?.email ?? "")}
                 />
               ) : effectivePage === "finance_report" ? (
-                <FinanceReportPage
-                  accountId={activeAccount?.id ?? ""}
-                  stores={stores}
-                />
+                <FinanceReportPage accountId={activeAccount?.id ?? ""} stores={stores} />
               ) : effectivePage === "promotion" ? (
                 <PromotionPage stores={stores} />
               ) : effectivePage === "propertie" ? (
@@ -1854,7 +1847,7 @@ function App() {
                   onAdminClick={() => setActivePage("admin")}
                   onGlossaryClick={() => setActivePage("glossary")}
                   onDiaryClick={isAdmin ? () => setActivePage("diary") : undefined}
-                  onFinanceReportClick={isAdmin ? () => setActivePage("finance_report") : undefined}
+                  onFinanceReportClick={() => setActivePage("finance_report")}
                   onPromotionClick={isAdmin ? () => setActivePage("promotion") : undefined}
                   onTzPromptsClick={isSuperAdmin ? () => setActivePage("tz_prompts") : undefined}
                   onPropertieClick={

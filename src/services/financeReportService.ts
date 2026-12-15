@@ -1,173 +1,68 @@
 import { supabase } from '../lib/supabase'
-import type {
-  Product,
-  WbFinanceReportRow,
-  WbFinanceSyncResult,
-  WbFinanceWeeklyReport,
-  WbFinanceWeeklyReportRow,
-} from '../types'
 
-interface SyncParams {
-  accountId: string
-  storeId: string
-  dateFrom: string
-  dateTo: string
+export interface FinanceMoneyLine {
+  retail: string
+  for_pay: string
+  delivery: string
+  storage: string
+  acceptance: string
+  deduction: string
+  penalty: string
+  additional: string
+  cashback: string
+  loyalty_fee: string
+  bank: string
 }
 
-interface WeeklyDetailsSyncParams {
-  accountId: string
-  storeId: string
-  reportId: number
+export interface FinanceDocumentCheck {
+  found: boolean
+  report_id?: string
+  rows_complete?: boolean
+  row_count?: number
+  currency?: string | null
+  seller?: string | null
+  period_from?: string | null
+  period_to?: string | null
+  created?: string | null
+  report_type?: string | null
+  payment_schedule?: string | null
+  cashback_discount?: string | null
+  header_formula?: string | null
+  header?: FinanceMoneyLine
+  detail?: FinanceMoneyLine
+  diff?: FinanceMoneyLine
 }
 
-export const syncWbFinanceReport = async ({ accountId, storeId, dateFrom, dateTo }: SyncParams): Promise<WbFinanceSyncResult> => {
-  if (!supabase) throw new Error('Supabase client is not configured')
-
-  const { data, error } = await supabase.functions.invoke<WbFinanceSyncResult & { error?: string }>(
-    'wb-finance-report',
-    {
-      body: {
-        account_id: accountId,
-        store_id: storeId,
-        date_from: dateFrom,
-        date_to: dateTo,
-      },
-    },
-  )
-
-  if (error) throw error
-  if (!data) throw new Error('Пустой ответ сервера')
-  if (data.error) throw new Error(data.error)
-
-  return { success: Boolean(data.success), count: data.count ?? 0 }
+interface FinanceResponse {
+  ok?: boolean
+  error?: string
+  retry?: boolean
+  wait_seconds?: number
+  done?: boolean
+  report_ids?: string[]
+  check?: FinanceDocumentCheck
+  checks?: FinanceDocumentCheck[]
 }
 
-export const syncWbWeeklyReportsList = async ({ accountId, storeId, dateFrom, dateTo }: SyncParams): Promise<WbFinanceSyncResult> => {
-  if (!supabase) throw new Error('Supabase client is not configured')
-
-  const { data, error } = await supabase.functions.invoke<WbFinanceSyncResult & { error?: string }>(
-    'wb-finance-report',
-    {
-      body: {
-        account_id: accountId,
-        store_id: storeId,
-        date_from: dateFrom,
-        date_to: dateTo,
-        mode: 'weekly_list',
-      },
-    },
-  )
-
-  if (error) throw error
-  if (!data) throw new Error('Пустой ответ сервера')
-  if (data.error) throw new Error(data.error)
-
-  return { success: Boolean(data.success), count: data.count ?? 0 }
+const invoke = async (body: Record<string, unknown>) => {
+  if (!supabase) throw new Error('База не настроена. Обновите страницу.')
+  const { data, error } = await supabase.functions.invoke<FinanceResponse>('wb-finance-report', { body })
+  if (error) {
+    const context = error as { context?: Response; message?: string }
+    if (context.context) {
+      const payload = await context.context.json().catch(() => null) as FinanceResponse | null
+      if (payload?.error) return payload
+    }
+    throw new Error(context.message || 'Не удалось вызвать забор отчёта')
+  }
+  return data ?? { error: 'Пустой ответ' }
 }
 
-export const syncWbWeeklyReportDetails = async ({ accountId, storeId, reportId }: WeeklyDetailsSyncParams): Promise<WbFinanceSyncResult> => {
-  if (!supabase) throw new Error('Supabase client is not configured')
+export const financeReportStatus = (accountId: string, storeId: string, reportId: string, dateFrom: string, dateTo: string) =>
+  invoke({ action: 'status', account_id: accountId, store_id: storeId, report_id: reportId, date_from: dateFrom, date_to: dateTo })
 
-  const { data, error } = await supabase.functions.invoke<WbFinanceSyncResult & { error?: string }>(
-    'wb-finance-report',
-    {
-      body: {
-        account_id: accountId,
-        store_id: storeId,
-        report_id: reportId,
-        mode: 'weekly_details',
-      },
-    },
-  )
+export const financeReportHeader = (accountId: string, storeId: string, reportId: string, dateFrom: string, dateTo: string) =>
+  invoke({ action: 'header', account_id: accountId, store_id: storeId, report_id: reportId, date_from: dateFrom, date_to: dateTo })
 
-  if (error) throw error
-  if (!data) throw new Error('Пустой ответ сервера')
-  if (data.error) throw new Error(data.error)
-
-  return { success: Boolean(data.success), count: data.count ?? 0 }
-}
-
-export const fetchWbFinanceRows = async ({ accountId, storeId, dateFrom, dateTo }: SyncParams): Promise<WbFinanceReportRow[]> => {
-  if (!supabase) throw new Error('Supabase client is not configured')
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const db = supabase as any
-  const { data, error } = await db
-    .from('wb_finance_report_rows')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('store_id', storeId)
-    // Берём все строки синка, период которого пересекается с запрошенным диапазоном.
-    // period_from/period_to = параметры запроса, с которыми шёл синк.
-    .lte('period_from', dateTo)
-    .gte('period_to', dateFrom)
-    .order('report_date', { ascending: false, nullsFirst: false })
-    .order('nm_id', { ascending: true })
-
-  if (error) throw error
-  return (data ?? []) as WbFinanceReportRow[]
-}
-
-export const fetchStoreProductCosts = async (storeId: string): Promise<Array<Pick<Product, 'nm_id' | 'vendor_code' | 'cost_price'>>> => {
-  if (!supabase) throw new Error('Supabase client is not configured')
-
-  // Generated Supabase types may lag behind SQL patches (cost_price).
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const db = supabase as any
-  const { data, error } = await db
-    .from('products')
-    .select('nm_id,vendor_code,cost_price')
-    .eq('store_id', storeId)
-
-  if (error) throw error
-  return (data ?? []) as Array<Pick<Product, 'nm_id' | 'vendor_code' | 'cost_price'>>
-}
-
-export const fetchWbWeeklyReports = async ({
-  accountId,
-  storeId,
-  dateFrom,
-  dateTo,
-}: SyncParams): Promise<WbFinanceWeeklyReport[]> => {
-  if (!supabase) throw new Error('Supabase client is not configured')
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const db = supabase as any
-  const { data, error } = await db
-    .from('wb_finance_weekly_reports')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('store_id', storeId)
-    .lte('period_from', dateTo)
-    .gte('period_to', dateFrom)
-    .order('report_date', { ascending: false, nullsFirst: false })
-    .order('report_id', { ascending: false })
-
-  if (error) throw error
-  return (data ?? []) as WbFinanceWeeklyReport[]
-}
-
-export const fetchWbWeeklyReportRows = async ({
-  accountId,
-  storeId,
-  reportId,
-}: {
-  accountId: string
-  storeId: string
-  reportId: number
-}): Promise<WbFinanceWeeklyReportRow[]> => {
-  if (!supabase) throw new Error('Supabase client is not configured')
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const db = supabase as any
-  const { data, error } = await db
-    .from('wb_finance_weekly_report_rows')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('store_id', storeId)
-    .eq('report_id', reportId)
-    .order('row_number', { ascending: true })
-
-  if (error) throw error
-  return (data ?? []) as WbFinanceWeeklyReportRow[]
-}
+export const financeReportRows = (accountId: string, storeId: string, reportId: string, dateFrom: string, dateTo: string, reportIds: string[] = []) =>
+  invoke({ action: 'rows', account_id: accountId, store_id: storeId, report_id: reportId, date_from: dateFrom, date_to: dateTo, report_ids: reportIds })
