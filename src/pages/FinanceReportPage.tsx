@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
+import { Card } from '../components/ui/Card'
 import { ChromeTabs } from '../components/ui/ChromeTabs'
 import {
   financeReportHeader,
@@ -34,13 +35,68 @@ const money = (cents: string | null | undefined, currency: string) => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const DASHBOARD_GROUPS: { title: string; columns: string; cards: { label: string; hint: string }[] }[] = [
+  {
+    title: 'Доходы и прибыль',
+    columns: 'lg:grid-cols-3',
+    cards: [
+      { label: 'Выручка', hint: 'Продажи и возвраты' },
+      { label: 'Продано на WB', hint: 'По розничной цене' },
+      { label: 'Чистая прибыль', hint: 'Маржа' },
+    ],
+  },
+  {
+    title: 'Склад и оборачиваемость',
+    columns: 'xl:grid-cols-4',
+    cards: [
+      { label: 'Капитализация склада', hint: 'Штук на складе' },
+      { label: 'Оборачиваемость', hint: 'Чистых продаж' },
+      { label: 'Процент выкупа', hint: 'Доставлено до ПВЗ' },
+      { label: 'Потенциал прибыли', hint: 'Капитализация и отдача' },
+    ],
+  },
+  {
+    title: 'Расходы WB',
+    columns: 'xl:grid-cols-4',
+    cards: [
+      { label: 'Комиссия WB', hint: 'Доля от выручки' },
+      { label: 'Логистика', hint: 'Доставки' },
+      { label: 'Реклама', hint: 'Внутренняя реклама WB' },
+      { label: 'Хранение', hint: 'Платное хранение' },
+      { label: 'Прочие расходы', hint: 'Штрафы и приёмка' },
+    ],
+  },
+]
+
+const FinanceDashboard = () => (
+  <div className="elestet-inset flex min-w-0 flex-1 flex-col gap-6 px-4 pb-8 pt-4">
+    {DASHBOARD_GROUPS.map((group) => (
+      <section key={group.title}>
+        <h2 className="text-[11px] font-medium uppercase tracking-[0.16em] text-slate-400">{group.title}</h2>
+        <div className={`mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 ${group.columns}`}>
+          {group.cards.map((card) => (
+            <Card key={card.label} className="min-h-[112px] rounded-2xl p-3 sm:min-h-0 sm:rounded-3xl sm:p-4">
+              <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400 sm:text-[11px] sm:tracking-[0.16em]">{card.label}</div>
+              <div className="mt-1 text-2xl font-semibold text-slate-900 sm:mt-1.5">0</div>
+              <div className="mt-1 text-[11px] leading-snug text-slate-500 sm:text-xs">{card.hint}</div>
+            </Card>
+          ))}
+        </div>
+      </section>
+    ))}
+  </div>
+)
+
 interface FinanceReportPageProps {
   accountId: string
   stores: Store[]
 }
 
+type FinanceTab = 'dashboard' | 'weekly'
+
 export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps) => {
   const list = stores ?? []
+  const [tab, setTab] = useState<FinanceTab>('weekly')
   const [storeId, setStoreId] = useState('')
   const [reportId, setReportId] = useState('')
   const [dateFrom, setDateFrom] = useState('2026-12-07')
@@ -131,9 +187,30 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <div className="elestet-main-tabs">
-        <ChromeTabs tabs={[{ id: 'weekly', label: 'Еженедельный' }]} value="weekly" onChange={() => undefined} />
+        <ChromeTabs
+          tabs={[
+            { id: 'dashboard', label: 'Дашборд' },
+            { id: 'weekly', label: 'Еженедельный' },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col bg-white">
+      <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
+        {tab === 'dashboard' && <>
+        <div className="elestet-main-header">
+          <FbsStoreSelect
+            value={storeId}
+            stores={list}
+            onChange={setStoreId}
+            groupConnected
+            connection="wb"
+            labelOnBorder
+          />
+        </div>
+        <FinanceDashboard />
+        </>}
+        {tab === 'weekly' && <>
         <div className="elestet-main-header">
           <FbsStoreSelect
             value={storeId}
@@ -212,6 +289,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
             )
           })}
         </div>
+        </>}
       </div>
     </div>
   )
