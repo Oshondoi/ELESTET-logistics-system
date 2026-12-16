@@ -190,7 +190,6 @@
 
 | Страница | URL | Компонент | Условие показа |
 |---|---|---|---|
-| **Фин-отчет** | `/finance-report` | `FinanceReportPage` | `isSuperAdmin` |
 | **Дневник** | `/diary` | `DiaryPage` | `isSuperAdmin` |
 | **Словарь** | `/glossary` | `GlossaryPage` | `isAdmin` |
 | **Админ** | `/admin` | `AdminPage` | `isAdmin` |
@@ -198,6 +197,8 @@
 
 Контроль доступа: `isSuperAdmin` / `isAdmin` из `usePlatformRole(session.user.id)` → App.tsx → props в Topbar.  
 Пользователи системы эти страницы не видят вообще.
+
+Фин-отчёт с 16.12.2026 в этот список не входит. Кнопка «Фин-отчет» в строке названия есть у любого вошедшего аккаунта, страница `/finance-report`. Канон: `memory-bank/components/finance-report.md`.
 
 ## UI — Числовые поля (number inputs)
 **Стрелки (spinners) у `input[type="number"]` глобально отключены** в `src/styles.css`.

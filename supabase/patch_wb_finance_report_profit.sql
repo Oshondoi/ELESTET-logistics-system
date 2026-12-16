@@ -4,9 +4,8 @@
 -- covers every size. A missing price is counted, not treated as zero.
 --
 -- Price of one piece, first match wins:
--- 1. Supply. Not stored yet. A finance row with a supply id uses that
---    supply's cost when the supply exists and has a price. No id, or no
---    price on that supply, falls through.
+-- 1. Supply. The WB supply number on the line, or, when that number is
+--    missing, the supply found by the line KIZ. No saved price falls through.
 -- 2. A price saved for this report. It ignores the price for all reports.
 -- 3. The price saved for all reports, on the article.
 
@@ -47,6 +46,8 @@ begin
   from (
     select
       nullif(btrim(raw->>'nmId'), '') as nm_id,
+      nullif(btrim(raw->>'giId'), '') as gi_id,
+      nullif(btrim(raw->>'kiz'), '') as kiz,
       case
         when raw->>'docTypeName' = 'Возврат' then -abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
         when raw->>'docTypeName' = 'Продажа' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
@@ -60,17 +61,21 @@ begin
   left join lateral (
     select
       case
+        when supply_cost.cost_price is not null then supply_cost.cost_price
         when override.nm_id is not null then override.cost_price
         else product.cost_price
       end as price
-    from (select lines.nm_id as nm_id) src
+    from (select lines.nm_id as nm_id, lines.gi_id as gi_id, lines.kiz as kiz) src
+    left join public.wb_finance_supply_costs supply_cost
+      on supply_cost.store_id = p_store_id
+     and supply_cost.supply_id = public.wb_finance_resolved_supply(p_store_id, src.gi_id, src.kiz)
+     and supply_cost.nm_id::text = src.nm_id
     left join public.wb_finance_report_costs override
       on override.store_id = p_store_id
      and override.report_id = p_report_id
      and override.nm_id::text = src.nm_id
     left join public.products product
-      on override.nm_id is null
-     and product.store_id = p_store_id
+      on product.store_id = p_store_id
      and product.nm_id::text = src.nm_id
     limit 1
   ) cost on true;

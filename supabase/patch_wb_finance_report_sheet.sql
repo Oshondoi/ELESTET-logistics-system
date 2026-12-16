@@ -2,8 +2,9 @@
 -- article and barcode: our sums. Returns are subtracted.
 -- detail: one page of the WB lines as stored, 100 rows.
 -- A return stays positive there; the document type says it is a return.
--- Piece price: report price, otherwise the price for all reports.
--- Supply cost is not stored yet, so it falls through.
+-- Piece price, first match: supply, then this report, then all reports.
+-- Supply is the WB supply number. No number: the KIZ finds that supply.
+-- A supply without a saved price falls through.
 -- Buyout is sales divided by deliveries to the buyer.
 -- deliveryAmount lives on the logistics lines. A return document is not that denominator.
 
@@ -95,9 +96,37 @@ begin
         else 0
       end as return_amount_cents,
       public.wb_money_cents(raw->>'penalty') as penalty_cents,
-      coalesce(nullif(raw->>'deliveryAmount', ''), '0')::numeric as delivery_qty
+      coalesce(nullif(raw->>'deliveryAmount', ''), '0')::numeric as delivery_qty,
+      case
+        when raw->>'docTypeName' = 'Продажа' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
+        when raw->>'docTypeName' = 'Возврат' then -abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
+        else 0
+      end as piece_qty,
+      nullif(btrim(raw->>'giId'), '') as gi_id,
+      nullif(btrim(raw->>'kiz'), '') as kiz
     from public.wb_finance_document_rows
     where store_id = p_store_id and report_id = p_report_id
+  ),
+  line_price as (
+    select
+      base.*,
+      case
+        when supply_cost.cost_price is not null then supply_cost.cost_price
+        when override.nm_id is not null then override.cost_price
+        else product.cost_price
+      end as unit_price
+    from base
+    left join public.wb_finance_supply_costs supply_cost
+      on supply_cost.store_id = p_store_id
+     and supply_cost.supply_id = public.wb_finance_resolved_supply(p_store_id, base.gi_id, base.kiz)
+     and supply_cost.nm_id::text = base.nm_id
+    left join public.wb_finance_report_costs override
+      on override.store_id = p_store_id
+     and override.report_id = p_report_id
+     and override.nm_id::text = base.nm_id
+    left join public.products product
+      on product.store_id = p_store_id
+     and product.nm_id::text = base.nm_id
   ),
   grouped as (
     select
@@ -114,39 +143,14 @@ begin
       coalesce(sum(logistics_cents), 0) as logistics_cents,
       coalesce(sum(return_amount_cents), 0) as return_amount_cents,
       coalesce(sum(penalty_cents), 0) as penalty_cents,
-      coalesce(sum(delivery_qty), 0) as delivery_qty
-    from base
+      coalesce(sum(delivery_qty), 0) as delivery_qty,
+      sum(round(unit_price * 100) * piece_qty) filter (where unit_price is not null) as cost_cents
+    from line_price
     where nm_id is not null or (p_sheet = 'barcode' and barcode is not null)
     group by
       case when p_sheet = 'barcode' then coalesce(barcode, '') else nm_id end,
       nm_id,
       case when p_sheet = 'barcode' then barcode else null end
-  ),
-  priced as (
-    select
-      grouped.*,
-      case
-        when cost.price is null then null
-        else round(cost.price * 100) * (grouped.sold_qty - grouped.return_qty)
-      end as cost_cents
-    from grouped
-    left join lateral (
-      select
-        case
-          when override.nm_id is not null then override.cost_price
-          else product.cost_price
-        end as price
-      from (select grouped.nm_id as nm_id) src
-      left join public.wb_finance_report_costs override
-        on override.store_id = p_store_id
-       and override.report_id = p_report_id
-       and override.nm_id::text = src.nm_id
-      left join public.products product
-        on override.nm_id is null
-       and product.store_id = p_store_id
-       and product.nm_id::text = src.nm_id
-      limit 1
-    ) cost on true
   )
   select coalesce(jsonb_agg(jsonb_build_object(
     'article', article,
@@ -180,7 +184,7 @@ begin
     end
   ) order by article, tech_size, barcode), '[]'::jsonb)
   into result
-  from priced;
+  from grouped;
 
   return result;
 end;

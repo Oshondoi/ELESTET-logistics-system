@@ -86,8 +86,9 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
   const textColumns = TEXT_HEAD.filter((column) => (column.show === 'always' || withSize) && !hide.has(column.key))
   const firstText = textColumns[0]?.key
   const pin = (key: string, head = false) => key === firstText
-    ? `sticky left-0 ${head ? 'top-0 z-30' : 'z-10'} bg-white shadow-[1px_0_0_#e2e8f0]`
+    ? `sticky left-0 ${head ? 'top-0 z-30' : 'z-10'} bg-white`
     : ''
+  const grid = (first: boolean, head = false) => `border-b border-r border-slate-200 px-3 ${first ? 'border-l' : ''} ${head ? 'border-t' : ''}`
   const net = add(rows, 'net_qty')
   const sold = add(rows, 'sold_qty')
   const deliveries = add(rows, 'delivery_qty')
@@ -109,17 +110,17 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
   }
   return (
     <div className="mt-3 min-h-0 flex-1 overflow-auto">
-      <table className="w-full min-w-[1100px] text-left text-sm">
+      <table className="w-full min-w-[1100px] border-separate border-spacing-0 text-left text-sm">
         <thead className="sticky top-0 z-20 bg-white text-slate-500">
           <tr>
-            {TEXT_HEAD.filter((column) => (column.show === 'always' || withSize) && !hide.has(column.key)).length === 0 && <th className="bg-white py-2 pr-3" />}
-            {textColumns.map((column) => (
-              <th key={column.label} className={`bg-white py-2 pr-3 font-medium ${pin(column.key, true)}`}>
+            {TEXT_HEAD.filter((column) => (column.show === 'always' || withSize) && !hide.has(column.key)).length === 0 && <th className={`bg-white py-2 ${grid(true, true)}`} />}
+            {textColumns.map((column, index) => (
+              <th key={column.label} className={`bg-white py-2 font-medium ${grid(index === 0, true)} ${pin(column.key, true)}`}>
                 <button type="button" className="font-medium" onClick={() => choose(column.key, false)}>{column.label}{mark(column.key)}</button>
               </th>
             ))}
-            {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column) => (
-              <th key={column.label} className="sticky top-0 z-20 bg-white py-2 pr-3 text-right font-medium">
+            {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
+              <th key={column.label} className={`sticky top-0 z-20 bg-white py-2 text-right font-medium ${grid(textColumns.length === 0 && index === 0, true)}`}>
                 <button type="button" className="font-medium" onClick={() => choose(column.key, true)}>{column.label}{mark(column.key)}</button>
               </th>
             ))}
@@ -127,9 +128,9 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
         </thead>
         <tbody>
           {ordered.map((row) => (
-            <tr key={`${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}`} className="border-t border-slate-100 text-slate-700">
+            <tr key={`${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}`} className="text-slate-700">
               {!hide.has('article') && (
-                <td className={`py-1.5 pr-3 ${pin('article')}`}>
+                <td className={`py-1.5 ${grid(true)} ${pin('article')}`}>
                   <div className="flex items-center gap-2">
                     <PhotoThumb url={photos[row.nm_id ?? ''] ?? null} className="h-10 w-8 shrink-0 rounded-md" />
                     <div className="min-w-0">
@@ -139,15 +140,15 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                   </div>
                 </td>
               )}
-              {withSize && !hide.has('tech_size') && <td className={`py-1.5 pr-3 ${pin('tech_size')}`}>{row.tech_size || '—'}</td>}
-              {withSize && !hide.has('barcode') && <td className={`py-1.5 pr-3 ${pin('barcode')}`}>{row.barcode || '—'}</td>}
-              {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column) => (
-                <td key={column.key} className="py-1.5 pr-3 text-right whitespace-nowrap">{show(row, column)}</td>
+              {withSize && !hide.has('tech_size') && <td className={`py-1.5 ${grid(!hide.has('article') ? false : true)} ${pin('tech_size')}`}>{row.tech_size || '—'}</td>}
+              {withSize && !hide.has('barcode') && <td className={`py-1.5 ${grid(hide.has('article') && hide.has('tech_size'))} ${pin('barcode')}`}>{row.barcode || '—'}</td>}
+              {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
+                <td key={column.key} className={`py-1.5 text-right whitespace-nowrap ${grid(textColumns.length === 0 && index === 0)}`}>{show(row, column)}</td>
               ))}
             </tr>
           ))}
         </tbody>
-        <tfoot className="sticky bottom-0 z-20 bg-white font-medium text-slate-900 shadow-[0_-1px_0_#e2e8f0]">
+        <tfoot className="sticky bottom-0 z-20 bg-white font-medium text-slate-900">
           <tr>
             {(() => {
               const lead = [
@@ -156,10 +157,10 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                 withSize && !hide.has('barcode') ? 'barcode' : '',
               ].filter(Boolean)
               const cells = lead.length ? lead : ['total']
-              return cells.map((id, index) => <td key={id} className={`bg-white py-1.5 pr-3 ${index === 0 && firstText ? pin(firstText) : ''}`}>{index === 0 ? 'Итого' : ''}</td>)
+              return cells.map((id, index) => <td key={id} className={`bg-white py-1.5 ${grid(index === 0)} ${index === 0 && firstText ? pin(firstText) : ''}`}>{index === 0 ? 'Итого' : ''}</td>)
             })()}
-            {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column) => (
-              <td key={column.key} className="bg-white py-1.5 pr-3 text-right whitespace-nowrap">{showTotal(column)}</td>
+            {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
+              <td key={column.key} className={`bg-white py-1.5 text-right whitespace-nowrap ${grid(textColumns.length === 0 && index === 0)}`}>{showTotal(column)}</td>
             ))}
           </tr>
         </tfoot>
@@ -290,19 +291,19 @@ const DetailTable = ({ rows, currency, hidden }: { rows: FinanceSheetRow[]; curr
   const columns = DETAIL_COLUMNS.filter((column) => !hidden.includes(column.id))
   return (
     <div className="mt-3 min-h-0 flex-1 overflow-auto">
-      <table className="w-full min-w-[1400px] text-left text-sm">
-        <thead className="sticky top-0 bg-white text-slate-500">
+      <table className="w-full min-w-[1400px] border-separate border-spacing-0 text-left text-sm">
+        <thead className="sticky top-0 z-20 bg-white text-slate-500">
           <tr>
-            {columns.map((column) => (
-              <th key={column.id} className="py-2 pr-3 font-medium whitespace-nowrap">{column.label}</th>
+            {columns.map((column, index) => (
+              <th key={column.id} className={`sticky top-0 z-20 bg-white py-2 font-medium whitespace-nowrap border-t border-b border-r border-slate-200 px-3 ${index === 0 ? 'border-l' : ''}`}>{column.label}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr key={`${row.nm_id}-${row.barcode}-${row.sale_dt}-${index}`} className="border-t border-slate-100 text-slate-700">
-              {columns.map((column) => (
-                <td key={column.id} className={`py-1.5 pr-3 ${column.id === 'title' ? 'max-w-[220px] truncate' : 'whitespace-nowrap'}`}>{detailCell(row, column, currency)}</td>
+            <tr key={`${row.nm_id}-${row.barcode}-${row.sale_dt}-${index}`} className="text-slate-700">
+              {columns.map((column, columnIndex) => (
+                <td key={column.id} className={`border-b border-r border-slate-200 px-3 py-1.5 ${columnIndex === 0 ? 'border-l' : ''} ${column.id === 'title' ? 'max-w-[220px] truncate' : 'whitespace-nowrap'}`}>{detailCell(row, column, currency)}</td>
               ))}
             </tr>
           ))}

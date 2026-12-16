@@ -1,5 +1,14 @@
 # Supabase Schema
 
+## Weekly WB finance report (applied to production 16.12.2026)
+
+- Patches: `supabase/patch_wb_finance_document.sql`, `patch_wb_finance_report_presence.sql`, `patch_wb_finance_report_profit.sql`, `patch_wb_finance_report_costs.sql`, `patch_wb_finance_report_sheet.sql`, `patch_wb_finance_report_ads.sql`, `patch_wb_finance_report_deductions.sql`.
+- `wb_finance_documents` is unique on store and report. Members can read the header. `wb_finance_document_rows` is unique on store, report and `rrd_id`; the body is `raw jsonb` and members do not select it.
+- `wb_finance_supply_costs` stores one article price for a WB supply number. `wb_finance_resolved_supply` reads the line supply number, and when it is missing matches the line KIZ to a fulfillment box or an FBS scan. Applied 16.12.2026 in `supabase/patch_wb_finance_supply_cost.sql`.
+- `wb_finance_report_costs` stores a price for one report. `wb_finance_report_ad_fetches` and `wb_finance_report_ads` store a saved promotion fetch. A null report cost beats `products.cost_price`. A later catalog save does not delete the report row.
+- `wb_finance_document_check` is service-role only. Difference is detail minus header. `wb_finance_report_sheet(uuid, text, text, integer, integer)` pages detail at 100 rows and returns an array for article and barcode. `wb_finance_report_profit`, `wb_finance_report_presence` and `wb_finance_report_deductions` are security definer for a member or a platform admin.
+- Edge functions `wb-finance-report` and `wb-advert` (`nm_spend`) are deployed. Business rules: `memory-bank/components/finance-report.md`.
+
 ## Apply status on emission orders (applied to production 13.12.2026)
 
 - Patch `supabase/patch_apply_awaiting.sql`. `teksher_operations.apply_awaiting` is boolean and starts null. Null means never checked. True means the emission still waits for the first print-and-apply. False means that step is already accepted and the check queue skips the row.

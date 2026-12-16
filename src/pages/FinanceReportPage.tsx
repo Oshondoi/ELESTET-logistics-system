@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { FinanceCostModal } from '../components/finance/FinanceCostModal'
 import { FinanceReportSheets, REPORT_COLUMN_GROUPS } from '../components/finance/FinanceReportSheets'
 import { supabase } from '../lib/supabase'
@@ -49,6 +49,18 @@ const money = (cents: string | null | undefined, currency: string) => {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const dotDate = (value: string | null | undefined) => {
+  const [year, month, day] = (value ?? '').slice(0, 10).split('-')
+  return year && month && day ? `${day}.${month}.${year}` : ''
+}
+
+const periodLabel = (from: string | null | undefined, to: string | null | undefined) => {
+  const start = dotDate(from)
+  const end = dotDate(to)
+  if (start && end) return `${start}-${end}`
+  return start || end
+}
 
 const DASHBOARD_GROUPS: { title: string; columns: string; cards: { label: string; hint: string }[] }[] = [
   {
@@ -168,6 +180,8 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [reportView, setReportView] = useState<ReportView>(place.view)
   const [hiddenColumns, setHiddenColumns] = useState<HiddenColumns>(readColumns)
   const [columnMenu, setColumnMenu] = useState(false)
+  const [sheetFull, setSheetFull] = useState(false)
+  const sheetRef = useRef<HTMLDivElement>(null)
   const [sheetRows, setSheetRows] = useState<FinanceSheetRow[]>([])
   const [sheetLoading, setSheetLoading] = useState(false)
   const [sheetError, setSheetError] = useState('')
@@ -192,6 +206,19 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   useEffect(() => {
     localStorage.setItem(PLACE_KEY, JSON.stringify({ tab, section, view: reportView }))
   }, [tab, section, reportView])
+
+  useEffect(() => {
+    const sync = () => setSheetFull(document.fullscreenElement === sheetRef.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+
+  const toggleSheetFull = () => {
+    const element = sheetRef.current
+    if (!element) return
+    if (document.fullscreenElement === element) void document.exitFullscreen()
+    else void element.requestFullscreen()
+  }
 
   useEffect(() => {
     localStorage.setItem(COLUMNS_KEY, JSON.stringify(hiddenColumns))
@@ -402,6 +429,16 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
+      {busy && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40">
+          <Card className="px-8 py-6">
+            <div className="flex flex-col items-center gap-3">
+              <div className="elestet-load-bar" role="status" aria-label="Забираем отчёт"><span /></div>
+              {message && <span className="elestet-status max-w-xs text-center text-slate-700">{message}</span>}
+            </div>
+          </Card>
+        </div>
+      )}
       <div className="elestet-main-tabs">
         <ChromeTabs
           tabs={[
@@ -449,7 +486,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
             <span className={`elestet-store-label${busy ? ' is-disabled' : ''}`}>Период по</span>
             <input className="elestet-store-button" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} disabled={busy} />
           </label>
-          {message && <span className="elestet-status text-slate-500">{message}</span>}
+          {message && !busy && <span className="elestet-status text-slate-500">{message}</span>}
           <div className="ml-auto flex items-center gap-2">
             <button type="button" className="elestet-btn" onClick={() => setCostScope('all')} disabled={!storeId}>Себестоимость</button>
             <button type="button" className="elestet-btn elestet-btn-primary" onClick={() => void pull()} disabled={busy || !storeId || !accountId}>
@@ -475,9 +512,12 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                   <button
                     type="button"
                     onClick={() => setPickedId(check.report_id ?? '')}
-                    className={`min-w-0 flex-1 truncate py-2 text-left text-sm ${active ? 'font-medium text-slate-900' : 'text-slate-600'}`}
+                    className={`min-w-0 flex-1 py-2 text-left text-sm ${active ? 'font-medium text-slate-900' : 'text-slate-600'}`}
                   >
-                    {check.report_id}
+                    <div className="truncate">{check.report_id}</div>
+                    {periodLabel(check.period_from, check.period_to) && (
+                      <div className="whitespace-nowrap text-[11px] font-bold leading-4 text-slate-900">{periodLabel(check.period_from, check.period_to)}</div>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -502,7 +542,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
             const reportType = check.report_type === '1' ? 'Основной' : check.report_type === '2' ? 'По выкупам' : check.report_type
             if (!check.header || !check.detail || !check.diff) return null
             return (
-              <div key={check.report_id || check.period_from} className="flex min-h-0 flex-1 flex-col pt-4">
+              <div ref={sheetRef} key={check.report_id || check.period_from} className={`flex min-h-0 flex-1 flex-col bg-white pt-4${sheetFull ? ' px-4 pb-3' : ''}`}>
                 <div className="flex shrink-0 flex-wrap items-center gap-3">
                   <div className="text-sm text-slate-600">
                     № {check.report_id} · {check.seller || 'Продавец WB'} · {reportType} · {check.period_from} — {check.period_to}
@@ -513,6 +553,11 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                       : `Строки ещё не все: ${check.row_count ?? 0}`}
                   </div>
                   <div className="ml-auto flex flex-wrap items-center gap-3">
+                    <button type="button" className={`elestet-btn elestet-btn-compact${sheetFull ? ' is-on' : ''}`} aria-label={sheetFull ? 'Свернуть таблицу' : 'Таблица на весь экран'} aria-pressed={sheetFull} onClick={toggleSheetFull}>
+                      {sheetFull
+                        ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
+                        : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>}
+                    </button>
                     <div className="relative">
                       <button type="button" className={`elestet-btn elestet-btn-compact${columnMenu ? ' is-on' : ''}`} aria-label="Колонки" aria-expanded={columnMenu} onClick={() => setColumnMenu((open) => !open)}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
