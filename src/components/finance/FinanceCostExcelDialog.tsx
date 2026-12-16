@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react'
 import { Modal } from '../ui/Modal'
-import { supabase } from '../../lib/supabase'
-import { downloadFinanceCostTemplate, parseFinanceCostExcel, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
-import { updateProductsCost } from '../../services/productService'
+import { downloadFinanceCostTemplate, parseFinanceCostExcel, saveFinanceCostRows, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
 import type { KizWbProduct } from '../../services/kizLinkService'
 
 export function FinanceCostExcelDialog({
@@ -60,25 +58,7 @@ export function FinanceCostExcelDialog({
     setBusy('save')
     setErrors([])
     try {
-      if (scope === 'report') {
-        if (!reportId || !supabase) throw new Error('Отчёт не выбран')
-        const payload = rows.flatMap((row) => {
-          const product = byNm.get(row.nmId)
-          if (!product) return []
-          return [{ store_id: storeId, report_id: reportId, nm_id: product.nm_id, cost_price: row.cost }]
-        })
-        const { error } = await (supabase as unknown as {
-          from: (table: string) => {
-            upsert: (values: unknown[], options: { onConflict: string }) => Promise<{ error: { message: string } | null }>
-          }
-        }).from('wb_finance_report_costs').upsert(payload, { onConflict: 'store_id,report_id,nm_id' })
-        if (error) throw new Error(error.message)
-      } else {
-        await updateProductsCost(rows.flatMap((row) => {
-          const product = byNm.get(row.nmId)
-          return product ? [{ id: product.id, cost_price: row.cost }] : []
-        }))
-      }
+      await saveFinanceCostRows({ scope, storeId, reportId, products, rows })
       onApplied(rows)
       onClose()
     } catch (failure: unknown) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Modal } from '../ui/Modal'
 import { FinanceCostExcelDialog } from './FinanceCostExcelDialog'
+import { FinanceCostPasteDialog } from './FinanceCostPasteDialog'
 import { PhotoThumb } from '../ui/PhotoThumb'
 import { supabase } from '../../lib/supabase'
 import { updateProductsCost } from '../../services/productService'
@@ -63,6 +64,7 @@ export function FinanceCostModal({
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [excelOpen, setExcelOpen] = useState(false)
+  const [pasteOpen, setPasteOpen] = useState(false)
 
   useEffect(() => {
     if (!open || !storeId) return
@@ -75,6 +77,7 @@ export function FinanceCostModal({
     setStoredCost({})
     setSaveError(null)
     setExcelOpen(false)
+    setPasteOpen(false)
     setBarcodes(new Set())
     setNmIds(new Set())
     setLoading(true)
@@ -232,15 +235,24 @@ export function FinanceCostModal({
       title={scope === 'all' ? 'Себестоимость всех отчётов' : 'Себестоимость отчёта'}
       footer={(
         <div className="flex items-center justify-between gap-3">
-          <button type="button" onClick={() => setExcelOpen(true)} className="flex h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700">
-            Действия с Excel
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <path d="M14 2v6h6" />
-              <path d="m8 13 4 5M12 13l-4 5" />
-              <path d="M15 13h2M15 16h2M15 19h2" />
-            </svg>
-          </button>
+          <div className="flex shrink-0 items-center">
+            <button type="button" onClick={() => setExcelOpen(true)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700">
+              Действия с Excel
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+                <path d="m8 13 4 5M12 13l-4 5" />
+                <path d="M15 13h2M15 16h2M15 19h2" />
+              </svg>
+            </button>
+            <button type="button" onClick={() => setPasteOpen(true)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700">
+              Массовый ввод
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="8" y="8" width="12" height="12" rx="2" />
+                <path d="M4 16V6a2 2 0 0 1 2-2h10" />
+              </svg>
+            </button>
+          </div>
           <p className="min-w-0 flex-1 text-sm text-red-600">{saveError}</p>
           <div className="flex shrink-0 gap-2">
             <button type="button" onClick={onClose} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">Закрыть</button>
@@ -425,6 +437,16 @@ export function FinanceCostModal({
         reportId={reportId}
         products={products}
         onClose={() => setExcelOpen(false)}
+        onApplied={applyExcel}
+      />
+    )}
+    {pasteOpen && (
+      <FinanceCostPasteDialog
+        scope={scope}
+        storeId={storeId}
+        reportId={reportId}
+        products={products}
+        onClose={() => setPasteOpen(false)}
         onApplied={applyExcel}
       />
     )}

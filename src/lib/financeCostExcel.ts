@@ -1,3 +1,5 @@
+import { supabase } from './supabase'
+import { updateProductsCost } from '../services/productService'
 import { applyExcelWorksheetStandards } from './excelStandards'
 
 export type FinanceCostExcelRow = { sourceRow: number; nmId: string; cost: number }
@@ -11,6 +13,67 @@ const parseCostCell = (value: string) => {
   const normalized = value.trim().replace(/\s/g, '').replace(',', '.')
   if (!normalized || !/^\d+(\.\d{1,2})?$/.test(normalized)) return null
   return Math.round(Number(normalized) * 100) / 100
+}
+
+export function parseFinanceCostPairs(entries: { sourceRow: number; nmId: string; costText: string }[]): { rows: FinanceCostExcelRow[]; errors: string[] } {
+  const rows: FinanceCostExcelRow[] = []
+  const errors: string[] = []
+  const seen = new Set<string>()
+  entries.forEach((entry) => {
+    const nmId = entry.nmId.trim().replace(/\.0$/, '')
+    const costText = entry.costText.trim()
+    if (!nmId && !costText) return
+    if (!nmId || !costText) {
+      errors.push(`Строка ${entry.sourceRow}: заполните артикул WB и себестоимость.`)
+      return
+    }
+    if (!/^\d+$/.test(nmId)) {
+      errors.push(`Строка ${entry.sourceRow}: артикул WB должен быть числом.`)
+      return
+    }
+    const cost = parseCostCell(costText)
+    if (cost == null) {
+      errors.push(`Строка ${entry.sourceRow}: себестоимость должна быть числом 0 или больше, не больше двух знаков после запятой.`)
+      return
+    }
+    if (seen.has(nmId)) {
+      errors.push(`Артикул WB ${nmId} указан дважды.`)
+      return
+    }
+    seen.add(nmId)
+    rows.push({ sourceRow: entry.sourceRow, nmId, cost })
+  })
+  if (rows.length === 0 && errors.length === 0) errors.push('Нет ни одной цены.')
+  return { rows, errors }
+}
+
+export async function saveFinanceCostRows(input: {
+  scope: 'all' | 'report'
+  storeId: string
+  reportId: string
+  products: { id: string; nm_id: number }[]
+  rows: FinanceCostExcelRow[]
+}) {
+  const byNm = new Map(input.products.map((product) => [String(product.nm_id), product]))
+  if (input.scope === 'report') {
+    if (!input.reportId || !supabase) throw new Error('Отчёт не выбран')
+    const payload = input.rows.flatMap((row) => {
+      const product = byNm.get(row.nmId)
+      if (!product) return []
+      return [{ store_id: input.storeId, report_id: input.reportId, nm_id: product.nm_id, cost_price: row.cost }]
+    })
+    const { error } = await (supabase as unknown as {
+      from: (table: string) => {
+        upsert: (values: unknown[], options: { onConflict: string }) => Promise<{ error: { message: string } | null }>
+      }
+    }).from('wb_finance_report_costs').upsert(payload, { onConflict: 'store_id,report_id,nm_id' })
+    if (error) throw new Error(error.message)
+    return
+  }
+  await updateProductsCost(input.rows.flatMap((row) => {
+    const product = byNm.get(row.nmId)
+    return product ? [{ id: product.id, cost_price: row.cost }] : []
+  }))
 }
 
 export async function downloadFinanceCostTemplate() {
@@ -47,40 +110,24 @@ export async function parseFinanceCostExcel(file: File): Promise<{ rows: Finance
   if (headerMatches.length === 0) return { rows: [], errors: ['Не найдены колонки «Артикул WB» и «Себестоимость».'] }
   if (headerMatches.length > 1) return { rows: [], errors: ['Найдено несколько строк заголовков. Оставьте одну.'] }
   const [{ rowIndex, articleIndex, costIndex }] = headerMatches
-  const rows: FinanceCostExcelRow[] = []
-  const errors: string[] = []
-  const seen = new Set<string>()
+  const formulaErrors: string[] = []
+  const entries: { sourceRow: number; nmId: string; costText: string }[] = []
   matrix.slice(rowIndex + 1).forEach((source, offset) => {
     const sourceRow = rowIndex + offset + 2
     const articleCell = worksheet[XLSX.utils.encode_cell({ r: sourceRow - 1, c: articleIndex })]
     const costCell = worksheet[XLSX.utils.encode_cell({ r: sourceRow - 1, c: costIndex })]
     if (articleCell?.f || costCell?.f || articleCell?.t === 'e' || costCell?.t === 'e') {
-      errors.push(`Строка ${sourceRow}: уберите формулу.`)
+      formulaErrors.push(`Строка ${sourceRow}: уберите формулу.`)
       return
     }
-    const nmId = String(source[articleIndex] ?? '').trim().replace(/\.0$/, '')
-    const costText = String(source[costIndex] ?? '').trim()
-    if (!nmId && !costText) return
-    if (!nmId || !costText) {
-      errors.push(`Строка ${sourceRow}: заполните артикул WB и себестоимость.`)
-      return
-    }
-    if (!/^\d+$/.test(nmId)) {
-      errors.push(`Строка ${sourceRow}: артикул WB должен быть числом.`)
-      return
-    }
-    const cost = parseCostCell(costText)
-    if (cost == null) {
-      errors.push(`Строка ${sourceRow}: себестоимость должна быть числом 0 или больше, не больше двух знаков после запятой.`)
-      return
-    }
-    if (seen.has(nmId)) {
-      errors.push(`Артикул WB ${nmId} указан дважды.`)
-      return
-    }
-    seen.add(nmId)
-    rows.push({ sourceRow, nmId, cost })
+    entries.push({
+      sourceRow,
+      nmId: String(source[articleIndex] ?? ''),
+      costText: String(source[costIndex] ?? ''),
+    })
   })
-  if (rows.length === 0 && errors.length === 0) errors.push('В файле нет ни одной цены.')
-  return { rows, errors }
+  const parsed = parseFinanceCostPairs(entries)
+  const errors = [...formulaErrors, ...parsed.errors]
+  if (formulaErrors.length && parsed.errors[0] === 'Нет ни одной цены.') errors.pop()
+  return { rows: parsed.rows, errors }
 }
