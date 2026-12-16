@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { ClipboardEvent } from 'react'
 import { Modal } from '../ui/Modal'
-import { parseFinanceCostPairs, saveFinanceCostRows, unknownFinanceCostMessage, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
+import { parseFinanceCostPairs, saveFinanceCostRows, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
+import { FinanceCostSkipDialog } from './FinanceCostSkipDialog'
 import type { KizWbProduct } from '../../services/kizLinkService'
 
 type DraftRow = { nmId: string; cost: string }
@@ -30,6 +31,7 @@ export function FinanceCostPasteDialog({
   const [errors, setErrors] = useState<string[]>([])
   const [errorRows, setErrorRows] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
+  const [skip, setSkip] = useState<{ known: FinanceCostExcelRow[]; missing: number } | null>(null)
 
   const byNm = new Map(products.map((product) => [String(product.nm_id), product]))
 
@@ -85,24 +87,36 @@ export function FinanceCostPasteDialog({
     event.clipboardData.setData('text/plain', lines.join('\n'))
   }
 
-  async function apply() {
+  function askSave() {
     if (busy) return
-    setErrorRows([])
     const parsed = parseFinanceCostPairs(rows.map((row, index) => ({ sourceRow: index + 1, nmId: row.nmId, costText: row.cost })))
-    const unknown = parsed.rows.flatMap((row) => byNm.has(row.nmId) ? [] : [unknownFinanceCostMessage(row.sourceRow, row.nmId)])
-    const messages = [...parsed.errors, ...unknown]
-    if (messages.length || parsed.rows.length === 0) {
-      setErrors(messages.length ? messages : ['Нет ни одной цены.'])
-      setErrorRows([...parsed.errorRows, ...parsed.rows.flatMap((row) => byNm.has(row.nmId) ? [] : [row.sourceRow])])
+    const unknown = parsed.rows.filter((row) => !byNm.has(row.nmId))
+    const known = parsed.rows.filter((row) => byNm.has(row.nmId))
+    if (parsed.errors.length || (known.length === 0 && unknown.length === 0)) {
+      setSkip(null)
+      setErrors(parsed.errors.length ? parsed.errors : ['Нет ни одной цены.'])
+      setErrorRows(parsed.errorRows)
       return
     }
+    setErrors([])
+    setErrorRows(unknown.map((row) => row.sourceRow))
+    if (unknown.length > 0) {
+      setSkip({ known, missing: unknown.length })
+      return
+    }
+    void commit(known)
+  }
+
+  async function commit(next: FinanceCostExcelRow[]) {
+    if (!next.length || busy) return
     setBusy(true)
     setErrors([])
     try {
-      await saveFinanceCostRows({ scope, storeId, reportId, products, rows: parsed.rows })
-      onApplied(parsed.rows)
+      await saveFinanceCostRows({ scope, storeId, reportId, products, rows: next })
+      onApplied(next)
       onClose()
     } catch (failure: unknown) {
+      setSkip(null)
       setErrors([failure instanceof Error ? failure.message : 'Не удалось записать себестоимость'])
     } finally {
       setBusy(false)
@@ -110,6 +124,7 @@ export function FinanceCostPasteDialog({
   }
 
   return (
+    <>
     <Modal
       open
       onClose={onClose}
@@ -118,7 +133,7 @@ export function FinanceCostPasteDialog({
       footer={(
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">Закрыть</button>
-          <button type="button" disabled={busy} onClick={() => void apply()} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={askSave} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
             {busy ? 'Сохраняем…' : 'Сохранить'}
           </button>
         </div>
@@ -169,9 +184,19 @@ export function FinanceCostPasteDialog({
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => setRows((current) => [...current, ...Array.from({ length: 8 }, blank)])} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50">Добавить строки</button>
-          <button type="button" onClick={() => { setRows(Array.from({ length: START_ROWS }, blank)); setErrors([]); setErrorRows([]) }} className="rounded-xl px-3 py-2 text-sm font-medium text-slate-500 hover:bg-slate-50">Очистить</button>
+          <button type="button" onClick={() => { setRows(Array.from({ length: START_ROWS }, blank)); setErrors([]); setErrorRows([]); setSkip(null) }} className="rounded-xl px-3 py-2 text-sm font-medium text-slate-500 hover:bg-slate-50">Очистить</button>
         </div>
       </div>
     </Modal>
+    {skip && (
+      <FinanceCostSkipDialog
+        count={skip.missing}
+        canSave={skip.known.length > 0}
+        busy={busy}
+        onCancel={() => setSkip(null)}
+        onConfirm={() => void commit(skip.known)}
+      />
+    )}
+    </>
   )
 }

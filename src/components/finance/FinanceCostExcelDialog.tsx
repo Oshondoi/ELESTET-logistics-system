@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { Modal } from '../ui/Modal'
-import { downloadFinanceCostTemplate, parseFinanceCostExcel, saveFinanceCostRows, unknownFinanceCostMessage, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
+import { downloadFinanceCostTemplate, parseFinanceCostExcel, saveFinanceCostRows, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
 import type { KizWbProduct } from '../../services/kizLinkService'
+import { FinanceCostSkipDialog } from './FinanceCostSkipDialog'
 
 export function FinanceCostExcelDialog({
   scope,
@@ -23,10 +24,10 @@ export function FinanceCostExcelDialog({
   const [rows, setRows] = useState<FinanceCostExcelRow[]>([])
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState<'template' | 'read' | 'save' | null>(null)
+  const [skip, setSkip] = useState<{ known: FinanceCostExcelRow[]; missing: number } | null>(null)
 
   const byNm = new Map(products.map((product) => [String(product.nm_id), product]))
-  const unknown = rows.flatMap((row) => byNm.has(row.nmId) ? [] : [unknownFinanceCostMessage(row.sourceRow, row.nmId)])
-  const blocked = errors.length > 0 || unknown.length > 0 || rows.length === 0
+  const blocked = errors.length > 0 || rows.length === 0
 
   async function download() {
     setBusy('template')
@@ -53,24 +54,37 @@ export function FinanceCostExcelDialog({
     }
   }
 
-  async function apply() {
+  function askSave() {
     if (blocked || busy) return
+    const known = rows.filter((row) => byNm.has(row.nmId))
+    const missing = rows.length - known.length
+    if (missing > 0) {
+      setSkip({ known, missing })
+      return
+    }
+    void commit(rows)
+  }
+
+  async function commit(next: FinanceCostExcelRow[]) {
+    if (!next.length || busy) return
     setBusy('save')
     setErrors([])
     try {
-      await saveFinanceCostRows({ scope, storeId, reportId, products, rows })
-      onApplied(rows)
+      await saveFinanceCostRows({ scope, storeId, reportId, products, rows: next })
+      onApplied(next)
       onClose()
     } catch (failure: unknown) {
+      setSkip(null)
       setErrors([failure instanceof Error ? failure.message : 'Не удалось записать себестоимость'])
     } finally {
       setBusy(null)
     }
   }
 
-  const messages = [...errors, ...unknown]
+  const messages = errors
 
   return (
+    <>
     <Modal
       open
       onClose={onClose}
@@ -78,7 +92,7 @@ export function FinanceCostExcelDialog({
       footer={(
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">Закрыть</button>
-          <button type="button" disabled={blocked || Boolean(busy)} onClick={() => void apply()} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+          <button type="button" disabled={blocked || Boolean(busy)} onClick={askSave} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
             {busy === 'save' ? 'Сохраняем…' : 'Сохранить'}
           </button>
         </div>
@@ -118,5 +132,15 @@ export function FinanceCostExcelDialog({
         )}
       </div>
     </Modal>
+    {skip && (
+      <FinanceCostSkipDialog
+        count={skip.missing}
+        canSave={skip.known.length > 0}
+        busy={busy === 'save'}
+        onCancel={() => setSkip(null)}
+        onConfirm={() => void commit(skip.known)}
+      />
+    )}
+    </>
   )
 }

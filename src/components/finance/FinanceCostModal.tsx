@@ -4,7 +4,7 @@ import { FinanceCostExcelDialog } from './FinanceCostExcelDialog'
 import { FinanceCostPasteDialog } from './FinanceCostPasteDialog'
 import { PhotoThumb } from '../ui/PhotoThumb'
 import { supabase } from '../../lib/supabase'
-import { updateProductsCost } from '../../services/productService'
+import { fetchProducts, updateProductsCost } from '../../services/productService'
 import {
   kizPhotoUrl,
   kizProductMatches,
@@ -98,20 +98,15 @@ export function FinanceCostModal({
       rpc: (name: string, args: Record<string, string>) => Promise<{ data: unknown; error: { message: string } | null }>
     }
     void Promise.all([
-      client.from('products').select('id,nm_id,vendor_code,name,brand,color,barcodes,photos,sizes,cost_price').eq('store_id', storeId),
+      fetchProducts(storeId),
       scope === 'report' && reportId
         ? client.rpc('wb_finance_report_presence', { p_store_id: storeId, p_report_id: reportId })
         : Promise.resolve({ data: null, error: null }),
       scope === 'report' && reportId
         ? client.from('wb_finance_report_costs').select('nm_id,cost_price').eq('store_id', storeId).eq('report_id', reportId)
         : Promise.resolve({ data: [] as Array<{ nm_id: number; cost_price: number | string | null }>, error: null }),
-    ]).then(([productsResult, presenceResult, reportCostsResult]) => {
-      if (productsResult.error) {
-        setLoadError('Не удалось загрузить товары магазина.')
-        setProducts([])
-        return
-      }
-      const rows = (productsResult.data ?? []) as Array<KizWbProduct & { cost_price?: number | string | null }>
+    ]).then(([productRows, presenceResult, reportCostsResult]) => {
+      const rows = productRows as Array<KizWbProduct & { cost_price?: number | string | null }>
       setProducts(rows)
       const overrideByNm = new Map((reportCostsResult.data ?? []).map((row) => [String(row.nm_id), row.cost_price]))
       const nextCosts: Record<string, string> = {}
@@ -128,6 +123,9 @@ export function FinanceCostModal({
       const presence = presenceResult.data as { barcodes?: unknown; nm_ids?: unknown } | null
       setBarcodes(new Set(asStrings(presence?.barcodes)))
       setNmIds(new Set(asStrings(presence?.nm_ids)))
+    }).catch(() => {
+      setLoadError('Не удалось загрузить товары магазина.')
+      setProducts([])
     }).finally(() => setLoading(false))
   }, [open, scope, storeId, reportId])
 

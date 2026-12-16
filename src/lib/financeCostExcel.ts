@@ -30,6 +30,7 @@ export function parseFinanceCostPairs(entries: { sourceRow: number; nmId: string
     const nmId = entry.nmId.trim().replace(/\.0$/, '')
     const costText = entry.costText.trim()
     if (!nmId && !costText) return
+    if (nmId === '0' && !costText) return
     if (nmId && !/^\d+$/.test(nmId)) {
       reject(entry.sourceRow, `артикул WB ${shownArticle(nmId)} неправильный.`)
       return
@@ -66,10 +67,6 @@ export function parseFinanceCostPairs(entries: { sourceRow: number; nmId: string
     errors: ordered.map((item) => item.message),
     errorRows: ordered.flatMap((item) => item.row === Number.MAX_SAFE_INTEGER ? [] : [item.row]),
   }
-}
-
-export function unknownFinanceCostMessage(sourceRow: number, nmId: string) {
-  return `Строка ${sourceRow}: артикул WB ${nmId} неправильный. Его нет в этом магазине.`
 }
 
 export async function saveFinanceCostRows(input: {
