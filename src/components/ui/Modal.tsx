@@ -14,14 +14,15 @@ interface ModalProps {
   tall?: boolean
   fill?: boolean
   frame?: 70
+  priority?: boolean
 }
 
-export const Modal = ({ open, title, description, children, footer, onClose, className, headerContent, tall = false, fill = false, frame }: ModalProps) => {
+export const Modal = ({ open, title, description, children, footer, onClose, className, headerContent, tall = false, fill = false, frame, priority = false }: ModalProps) => {
   if (!open) return null
   const sized = tall || frame === 70
 
   return (
-    <div className={cn('fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/40', !sized && 'p-3 sm:p-4')}>
+    <div className={cn('fixed inset-0 flex items-center justify-center overflow-hidden bg-slate-950/40', priority ? 'z-[70]' : 'z-50', !sized && 'p-3 sm:p-4')}>
       <div className="absolute inset-0" onClick={onClose} />
       <Card className={cn(
         'relative z-10 flex min-w-0 flex-col overflow-hidden p-0',

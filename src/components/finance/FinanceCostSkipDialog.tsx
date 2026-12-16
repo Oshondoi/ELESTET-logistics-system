@@ -23,6 +23,7 @@ export function FinanceCostSkipDialog({
   return (
     <Modal
       open
+      priority
       onClose={onCancel}
       title="Товары не найдены"
       footer={(

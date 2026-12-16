@@ -45,7 +45,11 @@ export function FinanceCostExcelDialog({
     try {
       const parsed = await parseFinanceCostExcel(file)
       setErrors(parsed.errors)
-      if (parsed.errors.length === 0) setRows(parsed.rows)
+      if (parsed.errors.length === 0) {
+        setRows(parsed.rows)
+        const split = splitKnown(parsed.rows)
+        if (split.missing > 0) setSkip(split)
+      }
     } catch {
       setErrors(['Не удалось прочитать Excel-файл.'])
     } finally {
@@ -54,12 +58,16 @@ export function FinanceCostExcelDialog({
     }
   }
 
+  function splitKnown(source: FinanceCostExcelRow[]) {
+    const known = source.filter((row) => byNm.has(row.nmId))
+    return { known, missing: source.length - known.length }
+  }
+
   function askSave() {
     if (blocked || busy) return
-    const known = rows.filter((row) => byNm.has(row.nmId))
-    const missing = rows.length - known.length
-    if (missing > 0) {
-      setSkip({ known, missing })
+    const split = splitKnown(rows)
+    if (split.missing > 0) {
+      setSkip(split)
       return
     }
     void commit(rows)
@@ -119,14 +127,17 @@ export function FinanceCostExcelDialog({
         )}
         {rows.length > 0 && messages.length === 0 && (
           <div className="overflow-hidden rounded-2xl border border-slate-200">
-            <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500">Будет записано: {rows.length}.</p>
+            <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500">Будет записано: {rows.filter((row) => byNm.has(row.nmId)).length}.</p>
             <div className="max-h-64 overflow-y-auto">
-              {rows.map((row) => (
-                <div key={`${row.sourceRow}-${row.nmId}`} className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2 text-sm last:border-0">
-                  <span className="font-mono text-xs text-slate-500">{row.nmId}</span>
-                  <span className="text-emerald-700">{String(row.cost).replace('.', ',')}</span>
+              {rows.map((row) => {
+                const missing = !byNm.has(row.nmId)
+                return (
+                <div key={`${row.sourceRow}-${row.nmId}`} className={`flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2 text-sm last:border-0 ${missing ? 'bg-red-50' : ''}`}>
+                  <span className={`font-mono text-xs ${missing ? 'text-red-600' : 'text-slate-500'}`}>{row.nmId}</span>
+                  <span className={missing ? 'text-red-600' : 'text-emerald-700'}>{String(row.cost).replace('.', ',')}</span>
                 </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
