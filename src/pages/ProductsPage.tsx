@@ -232,8 +232,9 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
       const [prods, log] = await Promise.all([fetchProducts(storeId), fetchLastSync(storeId)])
       setProducts(prods)
       setLastSync(log)
-    } catch {
-      // silent — покажем пустой список
+    } catch (err) {
+      setProducts([])
+      setSyncError(err instanceof Error ? err.message : 'Не удалось загрузить товары')
     } finally {
       setIsLoadingProducts(false)
     }
@@ -293,7 +294,7 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
       p.brand?.toLowerCase().includes(q) ||
       p.category?.toLowerCase().includes(q) ||
       String(p.nm_id).includes(q) ||
-      p.barcodes.some((b) => b.includes(q)) ||
+      (p.barcodes ?? []).some((b) => b.includes(q)) ||
       sizeRows.some((row) => row.barcode.toLowerCase().includes(q))
     )
   })

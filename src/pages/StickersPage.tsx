@@ -470,7 +470,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     if (!storeId) return
     setIsLoadingImport(true)
     try {
-      const nextProducts = await fetchProducts(storeId)
+      const nextProducts = await fetchProducts(storeId, { raw: true })
       const validRowKeys = new Set(nextProducts.flatMap((product) => getSizeRowsImp(product).map((row) => row.rowKey)))
       setImportProducts(nextProducts)
       setImportSelected((previous) => new Set([...previous].filter((rowKey) => validRowKeys.has(rowKey))))
@@ -720,7 +720,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     }
     const key = barcode.replace(/\D/g, '')
     let products = storeId === selectedStoreId ? importProducts : []
-    if (products.length === 0) products = await fetchProducts(storeId)
+    if (products.length === 0) products = await fetchProducts(storeId, { raw: true })
     const product = products.find((item) => getSizeRowsImp(item).some((row) => row.barcode !== '—' && row.barcode.replace(/\D/g, '') === key))
     const row = product ? getSizeRowsImp(product).find((item) => item.barcode !== '—' && item.barcode.replace(/\D/g, '') === key) : undefined
     if (!product || !row) {

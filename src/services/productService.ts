@@ -6,18 +6,38 @@ interface ProductCostPatch {
   cost_price: number | null
 }
 
-/** Получить все товары магазина из локальной БД */
-export const fetchProducts = async (storeId: string): Promise<Product[]> => {
+const PRODUCT_LIST_COLUMNS = [
+  'id', 'account_id', 'store_id', 'nm_id', 'cost_price', 'vendor_code', 'name',
+  'brand', 'category', 'category_parent', 'color', 'composition', 'country',
+  'barcodes', 'photos', 'sizes', 'synced_at', 'created_at',
+].join(',')
+
+/** Получить товары магазина. Полный ответ WB не тащим: из-за него список на сайте не успевает открыться. */
+export const fetchProducts = async (storeId: string, options?: { raw?: boolean }): Promise<Product[]> => {
   if (!supabase) throw new Error('Supabase client is not configured')
-
-  const { data, error } = await supabase
-    .from('products')
-    .select('*')
-    .eq('store_id', storeId)
-    .order('name', { ascending: true })
-
-  if (error) throw error
-  return (data ?? []) as Product[]
+  // Generated types lag behind cost_price and category_parent.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = supabase as any
+  const columns = options?.raw ? `${PRODUCT_LIST_COLUMNS},raw_data` : PRODUCT_LIST_COLUMNS
+  const pageSize = 1000
+  const rows: Product[] = []
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await db
+      .from('products')
+      .select(columns)
+      .eq('store_id', storeId)
+      .order('nm_id', { ascending: true })
+      .range(from, from + pageSize - 1)
+    if (error) throw error
+    const batch = (data ?? []) as Product[]
+    batch.forEach((product) => {
+      if (!Array.isArray(product.barcodes)) product.barcodes = []
+    })
+    rows.push(...batch)
+    if (batch.length < pageSize) break
+  }
+  rows.sort((left, right) => (left.name ?? '').localeCompare(right.name ?? '', 'ru'))
+  return rows
 }
 
 /** Обновить себестоимость для списка товаров */
