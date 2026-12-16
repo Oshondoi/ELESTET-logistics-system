@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { PhotoThumb } from '../ui/PhotoThumb'
 import type { FinanceSheetKind, FinanceSheetRow } from '../../services/financeReportService'
 
@@ -73,8 +73,42 @@ const compareRows = (left: FinanceSheetRow, right: FinanceSheetRow, key: keyof F
 
 const hiddenSet = (hidden: string[]) => new Set(hidden)
 
+function CopyChip({ value, copied, tone, label, onCopy }: { value: string; copied: boolean; tone: string; label: string; onCopy: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => { event.stopPropagation(); onCopy() }}
+      title={label}
+      aria-label={`${label} ${value}`}
+      className={`group inline-flex cursor-copy items-center gap-1 rounded px-1 py-0.5 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-200 ${copied ? 'bg-emerald-100 text-emerald-700' : `${tone} hover:bg-blue-50 hover:text-blue-600`}`}
+    >
+      <span>{value}</span>
+      {copied ? (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m5 12 4 4L19 6" /></svg>
+      ) : (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <rect x="8" y="8" width="11" height="11" rx="2" />
+          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+        </svg>
+      )}
+    </button>
+  )
+}
+
 const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: FinanceSheetRow[]; currency: string; withSize: boolean; hidden: string[]; photos: Record<string, string> }) => {
   const [sort, setSort] = useState<{ key: keyof FinanceSheetRow; numeric: boolean; dir: 'asc' | 'desc' }>({ key: 'sold_qty', numeric: true, dir: 'desc' })
+  const [copied, setCopied] = useState<string | null>(null)
+  const copiedTimer = useRef<number | null>(null)
+  const copyValue = (key: string, value: string) => {
+    void navigator.clipboard.writeText(value).then(() => {
+      if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current)
+      setCopied(key)
+      copiedTimer.current = window.setTimeout(() => {
+        setCopied((current) => current === key ? null : current)
+        copiedTimer.current = null
+      }, 1600)
+    })
+  }
   const hide = hiddenSet(hidden)
   const ordered = [...rows].sort((left, right) => compareRows(left, right, sort.key, sort.numeric, sort.dir))
   const choose = (key: keyof FinanceSheetRow, numeric: boolean) => {
@@ -134,7 +168,26 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                   <div className="flex items-center gap-2">
                     <PhotoThumb url={photos[row.nm_id ?? ''] ?? null} className="h-10 w-8 shrink-0 rounded-md" />
                     <div className="min-w-0">
-                      <div className="max-w-[180px] truncate">{row.article || row.nm_id}</div>
+                      <div className="flex items-center gap-1 whitespace-nowrap">
+                        {row.nm_id && (
+                          <CopyChip
+                            value={row.nm_id}
+                            copied={copied === `${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}:wb`}
+                            tone="text-slate-400"
+                            label="Скопировать артикул WB"
+                            onCopy={() => copyValue(`${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}:wb`, row.nm_id ?? '')}
+                          />
+                        )}
+                        {row.article && row.article !== row.nm_id && row.article !== row.title && (
+                          <CopyChip
+                            value={row.article}
+                            copied={copied === `${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}:seller`}
+                            tone="text-slate-500"
+                            label="Скопировать артикул продавца"
+                            onCopy={() => copyValue(`${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}:seller`, row.article ?? '')}
+                          />
+                        )}
+                      </div>
                       {row.title && row.title !== row.article && <div className="max-w-[180px] truncate text-xs text-slate-400">{row.title}</div>}
                     </div>
                   </div>
