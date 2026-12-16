@@ -620,7 +620,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                               <td className="py-1.5 text-right">{money(check.detail?.[line.key], currency)}</td>
                               {!settled && <td className="py-1.5 text-right">{money(check.diff?.[line.key], currency)}</td>}
                             </tr>
-                            {line.key === 'deduction' && deductionLines?.reportId === check.report_id && deductionLines.lines.map((item) => (
+                            {line.key === 'deduction' && deductionLines && deductionLines.reportId === check.report_id && deductionLines.lines.map((item) => (
                               <tr key={item.label} className="text-slate-500">
                                 <td className="py-1 pl-6 pr-3">{item.label}</td>
                                 {!settled && <td />}
@@ -643,13 +643,13 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                       {!settled && <span>{money(check.diff?.bank, currency)}</span>}
                     </span>
                   </div>
-                  {matched && profitCost?.reportId === check.report_id && (
+                  {matched && profitCost && profitCost.reportId === check.report_id && (
                     <div className="flex items-baseline justify-between py-1.5 font-medium text-slate-900">
                       <span>Общая себестоимость</span>
                       <span>{money(profitCost.cost, currency)}</span>
                     </div>
                   )}
-                  {matched && profitCost?.reportId === check.report_id && (
+                  {matched && profitCost && profitCost.reportId === check.report_id && (
                     <div className="flex items-baseline justify-between py-1.5 font-semibold text-slate-900">
                       <span>Чистая прибыль</span>
                       <span>{money(minusCents(check.header.bank, profitCost.cost), currency)}</span>

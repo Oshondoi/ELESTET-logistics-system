@@ -154,16 +154,15 @@ export const financeAdvertByArticle = async (storeId: string, dateFrom: string, 
   return { rows: data?.rows ?? [], unsplitCents: data?.unsplit_cents ?? '0' }
 }
 
+type AdsChain = {
+  eq: (column: string, value: string) => AdsChain
+  maybeSingle: () => Promise<{ data: { unsplit_cents?: string | number | null } | null; error: { message: string } | null }>
+  not: (column: string, op: string, value: string) => Promise<{ error: { message: string } | null }>
+} & Promise<{ data: { report_id?: string; nm_id?: string | number; ad_cents?: string | number }[] | null; error: { message: string } | null }>
+
 type AdsTable = {
   from: (table: string) => {
-    select: (columns: string) => {
-      eq: (column: string, value: string) => {
-        eq: (column: string, value: string) => {
-          maybeSingle: () => Promise<{ data: { unsplit_cents?: string | number | null } | null; error: { message: string } | null }>
-        }
-        then?: never
-      } & Promise<{ data: { report_id?: string; nm_id?: string | number; ad_cents?: string | number }[] | null; error: { message: string } | null }>
-    }
+    select: (columns: string) => AdsChain
     upsert: (values: unknown[] | unknown, options: { onConflict: string }) => Promise<{ error: { message: string } | null }>
     delete: () => {
       eq: (column: string, value: string) => {
