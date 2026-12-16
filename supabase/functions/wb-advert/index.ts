@@ -181,6 +181,101 @@ Deno.serve(async (req: Request) => {
       return ok({ campaigns: campaignsWithBudgets })
     }
 
+    // ── Расход продвижения по артикулам за даты отчёта ───────────────────────
+    // Деньги — история затрат /adv/v1/upd за те же даты, что у отчёта.
+    // По артикулам сумма кампании делится статистикой /adv/v3/fullstats за эти даты.
+    if (action === 'nm_spend') {
+      const begin = String(body.date_from ?? '').slice(0, 10)
+      const end = String(body.date_to ?? '').slice(0, 10)
+      if (!begin || !end) return err('Нужны даты')
+      const updUrl = new URL(`${ADVERT_BASE}/adv/v1/upd`)
+      updUrl.searchParams.set('from', begin)
+      updUrl.searchParams.set('to', end)
+      const listed = await fetch(updUrl.toString(), { headers: { Authorization: apiKey } })
+      if (listed.status === 401 || listed.status === 403) throw new Error('no_adv_permission')
+      if (listed.status === 429) throw new Error('WB ограничил запросы рекламы (429). Подождите и откройте вид снова.')
+      if (listed.status === 204) return ok({ rows: [], unsplit_cents: '0' })
+      if (!listed.ok) throw new Error(`WB ${listed.status}: ${await listed.text()}`)
+      const listText = await listed.text()
+      const listJson = listText && listText !== 'null' ? JSON.parse(listText) : []
+      const documents: Array<Record<string, unknown>> = Array.isArray(listJson) ? listJson : []
+      const charged = new Map<string, number>()
+      documents.forEach((item) => {
+        const id = String(item.advertId ?? '')
+        const sum = Number(item.updSum ?? 0)
+        if (!id || !Number.isFinite(sum)) return
+        charged.set(id, (charged.get(id) ?? 0) + sum)
+      })
+      const ids = [...charged.keys()]
+      const parts = new Map<string, Map<string, number>>()
+      const takeParts = (stat: Record<string, unknown>) => {
+        const found: { nmId: string; sum: number }[] = []
+        const days = Array.isArray(stat.days) ? stat.days as Array<Record<string, unknown>> : []
+        days.forEach((day) => {
+          const apps = Array.isArray(day.apps) ? day.apps as Array<Record<string, unknown>> : []
+          apps.forEach((app) => {
+            const nms = Array.isArray(app.nms) ? app.nms as Array<Record<string, unknown>> : []
+            nms.forEach((nm) => {
+              if (nm.nmId != null) found.push({ nmId: String(nm.nmId), sum: Number(nm.sum ?? 0) || 0 })
+            })
+          })
+        })
+        if (found.length) return found
+        const nms = Array.isArray(stat.nms) ? stat.nms as Array<Record<string, unknown>> : []
+        return nms
+          .filter((nm) => nm.nmId != null)
+          .map((nm) => ({ nmId: String(nm.nmId), sum: Number(nm.sum ?? 0) || 0 }))
+      }
+      for (let index = 0; index < ids.length; index += 50) {
+        const chunk = ids.slice(index, index + 50)
+        const url = new URL(`${ADVERT_BASE}/adv/v3/fullstats`)
+        url.searchParams.set('ids', chunk.join(','))
+        url.searchParams.set('beginDate', begin)
+        url.searchParams.set('endDate', end)
+        let response = await fetch(url.toString(), { headers: { Authorization: apiKey } })
+        if (response.status === 429) {
+          await new Promise((resolve) => setTimeout(resolve, 20000))
+          response = await fetch(url.toString(), { headers: { Authorization: apiKey } })
+        }
+        if (response.status === 401 || response.status === 403) throw new Error('no_adv_permission')
+        if (response.status === 204 || response.status === 400) continue
+        if (!response.ok) throw new Error(`WB ${response.status}: ${await response.text()}`)
+        const text = await response.text()
+        if (!text || text === 'null') continue
+        const raw = JSON.parse(text)
+        const stats: Array<Record<string, unknown>> = Array.isArray(raw) ? raw : (raw?.data ?? raw?.stats ?? [])
+        stats.forEach((stat) => {
+          const advertId = String(stat.advertId ?? '')
+          const bucket = parts.get(advertId) ?? new Map<string, number>()
+          takeParts(stat).forEach((part) => bucket.set(part.nmId, (bucket.get(part.nmId) ?? 0) + part.sum))
+          parts.set(advertId, bucket)
+        })
+      }
+      const byNm = new Map<string, bigint>()
+      let unsplit = 0n
+      charged.forEach((units, advertId) => {
+        const cents = BigInt(Math.round(units * 100))
+        const bucket = parts.get(advertId)
+        const weights = bucket ? [...bucket.entries()].filter(([, weight]) => weight > 0) : []
+        if (!weights.length) {
+          unsplit += cents
+          return
+        }
+        let used = 0n
+        const scaled = weights.map(([nmId, weight]) => [nmId, BigInt(Math.round(weight * 100))] as const)
+        const scaledSum = scaled.reduce((sum, [, weight]) => sum + weight, 0n)
+        scaled.forEach(([nmId, weight], index) => {
+          const share = index === scaled.length - 1 ? cents - used : cents * weight / scaledSum
+          used += share
+          byNm.set(nmId, (byNm.get(nmId) ?? 0n) + share)
+        })
+      })
+      return ok({
+        rows: [...byNm.entries()].map(([nm_id, cents]) => ({ nm_id, sum_cents: cents.toString() })),
+        unsplit_cents: unsplit.toString(),
+      })
+    }
+
     // ── Статистика кампаний ───────────────────────────────────────────────────
     if (action === 'campaign_stats') {
       const ids = body.ids as number[]

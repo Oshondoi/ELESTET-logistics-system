@@ -1,0 +1,192 @@
+-- Sheets under one stored weekly report.
+-- article and barcode: our sums. Returns are subtracted.
+-- detail: one page of the WB lines as stored, 100 rows.
+-- A return stays positive there; the document type says it is a return.
+-- Piece price: report price, otherwise the price for all reports.
+-- Supply cost is not stored yet, so it falls through.
+-- Buyout is sales divided by deliveries to the buyer.
+-- deliveryAmount lives on the logistics lines. A return document is not that denominator.
+
+drop function if exists public.wb_finance_report_sheet(uuid, text, text);
+
+create or replace function public.wb_finance_report_sheet(
+  p_store_id uuid,
+  p_report_id text,
+  p_sheet text,
+  p_limit integer default null,
+  p_offset integer default 0
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  allowed boolean;
+  result jsonb;
+begin
+  if p_sheet not in ('article', 'barcode', 'detail') then
+    raise exception 'Неизвестный вид отчёта';
+  end if;
+
+  if auth.role() <> 'service_role' then
+    select
+      exists (
+        select 1
+        from public.stores s
+        join public.account_members am on am.account_id = s.account_id and am.user_id = auth.uid()
+        where s.id = p_store_id and s.deleted_at is null
+      )
+      or exists (
+        select 1 from public.profiles p
+        where p.user_id = auth.uid() and p.platform_role in ('admin', 'superadmin')
+      )
+    into allowed;
+    if not coalesce(allowed, false) then
+      raise exception 'Нет права на магазин';
+    end if;
+  end if;
+
+  if p_sheet = 'detail' then
+    select jsonb_build_object(
+      'total', count(*),
+      'rows', coalesce((
+        select jsonb_agg(page.raw order by page.sale_dt, page.rrd_id)
+        from (
+          select row.raw, coalesce(row.raw->>'saleDt', '') as sale_dt, row.rrd_id
+          from public.wb_finance_document_rows row
+          where row.store_id = p_store_id and row.report_id = p_report_id
+          order by 2, 3
+          limit least(coalesce(p_limit, 100), 100)
+          offset greatest(coalesce(p_offset, 0), 0)
+        ) page
+      ), '[]'::jsonb)
+    )
+    into result
+    from public.wb_finance_document_rows row
+    where row.store_id = p_store_id and row.report_id = p_report_id;
+    return result;
+  end if;
+
+  with base as (
+    select
+      nullif(btrim(raw->>'nmId'), '') as nm_id,
+      nullif(btrim(raw->>'sku'), '') as barcode,
+      nullif(btrim(raw->>'techSize'), '') as tech_size,
+      coalesce(nullif(btrim(raw->>'vendorCode'), ''), nullif(btrim(raw->>'title'), ''), nullif(btrim(raw->>'nmId'), '')) as article,
+      nullif(btrim(raw->>'title'), '') as title,
+      case when raw->>'docTypeName' = 'Продажа' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric) else 0 end as sold_qty,
+      case when raw->>'docTypeName' = 'Возврат' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric) else 0 end as return_qty,
+      case
+        when coalesce(raw->>'docTypeName', '') = 'Возврат' or coalesce(raw->>'sellerOperName', '') = 'Возврат'
+          then -abs(public.wb_money_cents(raw->>'retailAmount'))
+        else public.wb_money_cents(raw->>'retailAmount')
+      end as retail_cents,
+      case
+        when coalesce(raw->>'docTypeName', '') = 'Возврат' or coalesce(raw->>'sellerOperName', '') = 'Возврат'
+          then -abs(public.wb_money_cents(raw->>'forPay'))
+        else public.wb_money_cents(raw->>'forPay')
+      end as for_pay_cents,
+      public.wb_money_cents(raw->>'deliveryService') as logistics_cents,
+      case
+        when coalesce(raw->>'docTypeName', '') = 'Возврат' or coalesce(raw->>'sellerOperName', '') = 'Возврат'
+          then abs(public.wb_money_cents(raw->>'forPay'))
+        else 0
+      end as return_amount_cents,
+      public.wb_money_cents(raw->>'penalty') as penalty_cents,
+      coalesce(nullif(raw->>'deliveryAmount', ''), '0')::numeric as delivery_qty
+    from public.wb_finance_document_rows
+    where store_id = p_store_id and report_id = p_report_id
+  ),
+  grouped as (
+    select
+      case when p_sheet = 'barcode' then coalesce(barcode, '') else nm_id end as group_key,
+      nm_id,
+      case when p_sheet = 'barcode' then barcode else null end as barcode,
+      case when p_sheet = 'barcode' then (array_agg(tech_size) filter (where tech_size is not null))[1] else null end as tech_size,
+      (array_agg(article) filter (where article is not null))[1] as article,
+      (array_agg(title) filter (where title is not null))[1] as title,
+      coalesce(sum(sold_qty), 0) as sold_qty,
+      coalesce(sum(return_qty), 0) as return_qty,
+      coalesce(sum(retail_cents), 0) as retail_cents,
+      coalesce(sum(for_pay_cents), 0) as for_pay_cents,
+      coalesce(sum(logistics_cents), 0) as logistics_cents,
+      coalesce(sum(return_amount_cents), 0) as return_amount_cents,
+      coalesce(sum(penalty_cents), 0) as penalty_cents,
+      coalesce(sum(delivery_qty), 0) as delivery_qty
+    from base
+    where nm_id is not null or (p_sheet = 'barcode' and barcode is not null)
+    group by
+      case when p_sheet = 'barcode' then coalesce(barcode, '') else nm_id end,
+      nm_id,
+      case when p_sheet = 'barcode' then barcode else null end
+  ),
+  priced as (
+    select
+      grouped.*,
+      case
+        when cost.price is null then null
+        else round(cost.price * 100) * (grouped.sold_qty - grouped.return_qty)
+      end as cost_cents
+    from grouped
+    left join lateral (
+      select
+        case
+          when override.nm_id is not null then override.cost_price
+          else product.cost_price
+        end as price
+      from (select grouped.nm_id as nm_id) src
+      left join public.wb_finance_report_costs override
+        on override.store_id = p_store_id
+       and override.report_id = p_report_id
+       and override.nm_id::text = src.nm_id
+      left join public.products product
+        on override.nm_id is null
+       and product.store_id = p_store_id
+       and product.nm_id::text = src.nm_id
+      limit 1
+    ) cost on true
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'article', article,
+    'title', title,
+    'nm_id', nm_id,
+    'barcode', barcode,
+    'tech_size', tech_size,
+    'sold_qty', sold_qty::bigint::text,
+    'return_qty', return_qty::bigint::text,
+    'return_amount_cents', return_amount_cents::bigint::text,
+    'net_qty', (sold_qty - return_qty)::bigint::text,
+    'retail_cents', retail_cents::bigint::text,
+    'for_pay_cents', for_pay_cents::bigint::text,
+    'logistics_cents', logistics_cents::bigint::text,
+    'after_logistics_cents', (for_pay_cents - logistics_cents)::bigint::text,
+    'penalty_cents', penalty_cents::bigint::text,
+    'delivery_qty', delivery_qty::bigint::text,
+    'buyout_pct', case
+      when delivery_qty = 0 then null
+      else round(sold_qty * 100 / delivery_qty)::bigint::text
+    end,
+    'cost_cents', cost_cents::bigint::text,
+    'profit_cents', case when cost_cents is null then null else (for_pay_cents - logistics_cents - cost_cents)::bigint::text end,
+    'profit_per_cents', case
+      when cost_cents is null or sold_qty = return_qty then null
+      else round((for_pay_cents - logistics_cents - cost_cents) / (sold_qty - return_qty))::bigint::text
+    end,
+    'logistics_per_cents', case
+      when sold_qty = return_qty then null
+      else round(logistics_cents / (sold_qty - return_qty))::bigint::text
+    end
+  ) order by article, tech_size, barcode), '[]'::jsonb)
+  into result
+  from priced;
+
+  return result;
+end;
+$$;
+
+revoke all on function public.wb_finance_report_sheet(uuid, text, text, integer, integer) from public, anon;
+grant execute on function public.wb_finance_report_sheet(uuid, text, text, integer, integer) to authenticated, service_role;
+
+notify pgrst, 'reload schema';

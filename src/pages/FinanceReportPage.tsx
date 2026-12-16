@@ -1,13 +1,26 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import { FinanceCostModal } from '../components/finance/FinanceCostModal'
+import { FinanceReportSheets, REPORT_COLUMN_GROUPS } from '../components/finance/FinanceReportSheets'
+import { supabase } from '../lib/supabase'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
 import { Card } from '../components/ui/Card'
 import { ChromeTabs } from '../components/ui/ChromeTabs'
 import {
+  financeLoadReportAds,
+  DETAIL_PAGE_SIZE,
+  financeReportDeductions,
+  financeReportDetail,
   financeReportHeader,
   financeReportRows,
+  financeProductPhotos,
+  financeReportSheet,
+  financeSaveReportAds,
+  financeSavedAdReports,
   financeReportStatus,
   type FinanceDocumentCheck,
   type FinanceMoneyLine,
+  type FinanceSheetKind,
+  type FinanceSheetRow,
 } from '../services/financeReportService'
 import type { Store } from '../types'
 
@@ -24,6 +37,8 @@ const LINES: { key: keyof FinanceMoneyLine; label: string }[] = [
   { key: 'loyalty_fee', label: 'Участие в лояльности' },
   { key: 'bank', label: 'Итого к оплате' },
 ]
+
+const minusCents = (left: string, right: string) => (BigInt(left) - BigInt(right)).toString()
 
 const money = (cents: string | null | undefined, currency: string) => {
   if (cents == null || cents === '') return '—'
@@ -92,18 +107,102 @@ interface FinanceReportPageProps {
   stores: Store[]
 }
 
-type FinanceTab = 'dashboard' | 'weekly'
+type FinanceTab = 'dashboard' | 'report'
+type FinanceSection = 'weekly'
+type ReportView = 'summary' | FinanceSheetKind
+
+const REPORT_VIEWS: { id: ReportView; label: string }[] = [
+  { id: 'summary', label: 'Сводная' },
+  { id: 'article', label: 'По артикулам' },
+  { id: 'detail', label: 'Детальный' },
+  { id: 'barcode', label: 'По баркодам' },
+]
+
+const PLACE_KEY = 'elestet-finance-report-place'
+const COLUMNS_KEY = 'elestet-finance-report-columns'
+
+type HiddenColumns = Record<FinanceSheetKind, string[]>
+
+const emptyColumns = (): HiddenColumns => ({ article: [], barcode: [], detail: [] })
+
+const readColumns = (): HiddenColumns => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? '') as Partial<HiddenColumns>
+    const lists = emptyColumns()
+    ;(['article', 'barcode', 'detail'] as const).forEach((kind) => {
+      lists[kind] = Array.isArray(parsed[kind]) ? parsed[kind].filter((id) => typeof id === 'string') : []
+    })
+    return lists
+  } catch {
+    return emptyColumns()
+  }
+}
+
+const readPlace = () => {
+  const fallback = { tab: 'report' as FinanceTab, section: 'weekly' as FinanceSection, view: 'summary' as ReportView }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PLACE_KEY) ?? '') as { tab?: string; section?: string; view?: string }
+    const view = REPORT_VIEWS.some((item) => item.id === parsed.view) ? parsed.view as ReportView : fallback.view
+    return {
+      tab: parsed.tab === 'dashboard' ? 'dashboard' as const : fallback.tab,
+      section: parsed.section === 'weekly' ? 'weekly' as const : fallback.section,
+      view,
+    }
+  } catch {
+    return fallback
+  }
+}
 
 export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps) => {
   const list = stores ?? []
-  const [tab, setTab] = useState<FinanceTab>('weekly')
+  const place = readPlace()
+  const [tab, setTab] = useState<FinanceTab>(place.tab)
+  const [section, setSection] = useState<FinanceSection>(place.section)
   const [storeId, setStoreId] = useState('')
   const [reportId, setReportId] = useState('')
   const [dateFrom, setDateFrom] = useState('2026-12-07')
   const [dateTo, setDateTo] = useState('2026-12-13')
   const [checks, setChecks] = useState<FinanceDocumentCheck[]>([])
+  const [pickedId, setPickedId] = useState('')
+  const [costScope, setCostScope] = useState<'all' | 'report' | null>(null)
+  const [reportView, setReportView] = useState<ReportView>(place.view)
+  const [hiddenColumns, setHiddenColumns] = useState<HiddenColumns>(readColumns)
+  const [columnMenu, setColumnMenu] = useState(false)
+  const [sheetRows, setSheetRows] = useState<FinanceSheetRow[]>([])
+  const [sheetLoading, setSheetLoading] = useState(false)
+  const [sheetError, setSheetError] = useState('')
+  const [detailPage, setDetailPage] = useState(1)
+  const [detailTotal, setDetailTotal] = useState(0)
+  const [deductionLines, setDeductionLines] = useState<{ reportId: string; lines: { label: string; cents: string }[] } | null>(null)
+  const [adByNm, setAdByNm] = useState<Record<string, string> | null>(null)
+  const [photoByNm, setPhotoByNm] = useState<Record<string, string>>({})
+  const [adNote, setAdNote] = useState('')
+  const [savedAdIds, setSavedAdIds] = useState<string[]>([])
+  const [adBusyId, setAdBusyId] = useState('')
+  const [profitCost, setProfitCost] = useState<{ reportId: string; cost: string; missing: string } | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const detailScope = `${storeId}:${pickedId}`
+  const [detailScopeSeen, setDetailScopeSeen] = useState(detailScope)
+  if (detailScope !== detailScopeSeen) {
+    setDetailScopeSeen(detailScope)
+    setDetailPage(1)
+  }
+
+  useEffect(() => {
+    localStorage.setItem(PLACE_KEY, JSON.stringify({ tab, section, view: reportView }))
+  }, [tab, section, reportView])
+
+  useEffect(() => {
+    localStorage.setItem(COLUMNS_KEY, JSON.stringify(hiddenColumns))
+  }, [hiddenColumns])
+
+  const toggleColumn = (kind: FinanceSheetKind, id: string) => {
+    setHiddenColumns((current) => {
+      const list = current[kind]
+      return { ...current, [kind]: list.includes(id) ? list.filter((item) => item !== id) : [...list, id] }
+    })
+  }
 
   useEffect(() => {
     setStoreId((current) => {
@@ -126,6 +225,123 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       .catch(() => { if (!cancelled) setChecks([]) })
     return () => { cancelled = true }
   }, [accountId, storeId, reportId, dateFrom, dateTo])
+
+  useEffect(() => {
+    setPickedId((current) => {
+      if (current && checks.some((item) => item.report_id === current)) return current
+      return checks[0]?.report_id ?? ''
+    })
+  }, [checks])
+
+  useEffect(() => {
+    if (!storeId || !pickedId || !supabase) {
+      setProfitCost(null)
+      return
+    }
+    let cancelled = false
+    const client = supabase as unknown as {
+      rpc: (name: string, args: Record<string, string>) => Promise<{ data: { cost_cents?: string; missing_qty?: string } | null; error: { message: string } | null }>
+    }
+    void client.rpc('wb_finance_report_profit', { p_store_id: storeId, p_report_id: pickedId }).then(({ data, error }) => {
+      if (cancelled || error || !data) return
+      setProfitCost({ reportId: pickedId, cost: String(data.cost_cents ?? '0'), missing: String(data.missing_qty ?? '0') })
+    })
+    return () => { cancelled = true }
+  }, [storeId, pickedId, costScope])
+
+  useEffect(() => {
+    if (!storeId) {
+      setPhotoByNm({})
+      return
+    }
+    let cancelled = false
+    financeProductPhotos(storeId)
+      .then((photos) => { if (!cancelled) setPhotoByNm(photos) })
+      .catch(() => { if (!cancelled) setPhotoByNm({}) })
+    return () => { cancelled = true }
+  }, [storeId])
+
+  useEffect(() => {
+    if (reportView === 'summary' || !storeId || !pickedId) {
+      setSheetRows([])
+      setSheetError('')
+      return
+    }
+    let cancelled = false
+    setSheetLoading(true)
+    setSheetError('')
+    const request = reportView === 'detail'
+      ? financeReportDetail(storeId, pickedId, (detailPage - 1) * DETAIL_PAGE_SIZE).then((page) => {
+        if (cancelled) return
+        setSheetRows(page.rows)
+        setDetailTotal(page.total)
+      })
+      : financeReportSheet(storeId, pickedId, reportView).then((rows) => {
+        if (!cancelled) setSheetRows(rows)
+      })
+    request
+      .catch((error: unknown) => { if (!cancelled) setSheetError(error instanceof Error ? error.message : 'Не удалось собрать вид отчёта') })
+      .finally(() => { if (!cancelled) setSheetLoading(false) })
+    return () => { cancelled = true }
+  }, [reportView, storeId, pickedId, costScope, detailPage])
+
+  useEffect(() => {
+    if (reportView !== 'summary' || !storeId || !pickedId) return
+    let cancelled = false
+    financeReportDeductions(storeId, pickedId)
+      .then((lines) => { if (!cancelled) setDeductionLines({ reportId: pickedId, lines }) })
+      .catch(() => { if (!cancelled) setDeductionLines({ reportId: pickedId, lines: [] }) })
+    return () => { cancelled = true }
+  }, [reportView, storeId, pickedId])
+
+  useEffect(() => {
+    if (!storeId) return
+    let cancelled = false
+    financeSavedAdReports(storeId)
+      .then((ids) => { if (!cancelled) setSavedAdIds(ids) })
+      .catch(() => { if (!cancelled) setSavedAdIds([]) })
+    return () => { cancelled = true }
+  }, [storeId])
+
+  useEffect(() => {
+    if ((reportView !== 'article' && reportView !== 'barcode') || !storeId || !pickedId) return
+    let cancelled = false
+    setAdByNm(null)
+    setAdNote('')
+    financeLoadReportAds(storeId, pickedId)
+      .then((result) => {
+        if (cancelled || !result) return
+        const byNm: Record<string, string> = {}
+        result.rows.forEach((row) => { byNm[row.nm_id] = row.sum_cents })
+        setAdByNm(byNm)
+        if (result.unsplitCents !== '0') setAdNote('Часть списаний за даты отчёта не разложилась по артикулам.')
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённый рекламный расход не прочитался.')
+      })
+    return () => { cancelled = true }
+  }, [reportView, storeId, pickedId])
+
+  const saveReportAds = async (check: FinanceDocumentCheck) => {
+    if (!storeId || !check.report_id || !check.period_from || !check.period_to || adBusyId) return
+    setAdBusyId(check.report_id)
+    setMessage(`Берём рекламный расход ${check.report_id} за ${check.period_from} — ${check.period_to}`)
+    try {
+      const result = await financeSaveReportAds(storeId, check.report_id, check.period_from, check.period_to)
+      setSavedAdIds((current) => current.includes(check.report_id ?? '') ? current : [...current, check.report_id ?? ''])
+      if (check.report_id === pickedId) {
+        const byNm: Record<string, string> = {}
+        result.rows.forEach((row) => { byNm[row.nm_id] = row.sum_cents })
+        setAdByNm(byNm)
+        setAdNote(result.unsplitCents !== '0' ? 'Часть списаний за даты отчёта не разложилась по артикулам.' : '')
+      }
+      setMessage(`Рекламный расход ${check.report_id} сохранён за ${check.period_from} — ${check.period_to}`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Рекламный расход не сохранился')
+    } finally {
+      setAdBusyId('')
+    }
+  }
 
   const wait = async (seconds: number) => {
     for (let left = seconds; left > 0; left -= 1) {
@@ -190,13 +406,13 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
         <ChromeTabs
           tabs={[
             { id: 'dashboard', label: 'Дашборд' },
-            { id: 'weekly', label: 'Еженедельный' },
+            { id: 'report', label: 'Фин-отчёт' },
           ]}
           value={tab}
           onChange={setTab}
         />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
+      <div className="flex min-h-0 flex-1 flex-col bg-white">
         {tab === 'dashboard' && <>
         <div className="elestet-main-header">
           <FbsStoreSelect
@@ -210,7 +426,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
         </div>
         <FinanceDashboard />
         </>}
-        {tab === 'weekly' && <>
+        {tab === 'report' && <>
         <div className="elestet-main-header">
           <FbsStoreSelect
             value={storeId}
@@ -234,22 +450,60 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
             <input className="elestet-store-button" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} disabled={busy} />
           </label>
           {message && <span className="elestet-status text-slate-500">{message}</span>}
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" className="elestet-btn" onClick={() => setCostScope('all')} disabled={!storeId}>Себестоимость</button>
             <button type="button" className="elestet-btn elestet-btn-primary" onClick={() => void pull()} disabled={busy || !storeId || !accountId}>
               Забрать отчёт
             </button>
           </div>
         </div>
-
-        <div className="elestet-inset flex min-w-0 flex-1 flex-col px-4 pb-6">
-          {checks.map((check) => {
+        <div className="elestet-section-tabs">
+          <ChromeTabs
+            tabs={[{ id: 'weekly', label: 'Еженедельный' }]}
+            value={section}
+            onChange={setSection}
+          />
+        </div>
+        {section === 'weekly' && (
+        <div className="elestet-inset flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div className="w-[12%] shrink-0 overflow-y-auto border-r border-slate-200 py-2">
+            {checks.map((check) => {
+              const active = check.report_id === pickedId
+              const saved = savedAdIds.includes(check.report_id ?? '')
+              return (
+                <div key={check.report_id || check.period_from} className={`flex items-center gap-2 px-3 ${active ? 'bg-slate-100' : 'hover:bg-slate-50'}`}>
+                  <button
+                    type="button"
+                    onClick={() => setPickedId(check.report_id ?? '')}
+                    className={`min-w-0 flex-1 truncate py-2 text-left text-sm ${active ? 'font-medium text-slate-900' : 'text-slate-600'}`}
+                  >
+                    {check.report_id}
+                  </button>
+                  <button
+                    type="button"
+                    className={`elestet-btn elestet-btn-compact shrink-0 ${saved ? 'is-spent-ready' : 'is-spent'}`}
+                    aria-label="Рекламный расход"
+                    title="Сохранить рекламный расход за период отчёта"
+                    disabled={!check.report_id || !check.period_from || !check.period_to || adBusyId !== ''}
+                    onClick={() => void saveReportAds(check)}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 10v4l8 3V7L6 10z" /><path d="M14 9.5a2.4 2.4 0 0 1 0 5" /></svg>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-4 pb-3">
+          {checks.filter((check) => check.report_id === pickedId).map((check) => {
             const currency = check.currency || ''
-            const matched = check.rows_complete && check.diff?.bank === '0'
+            const diffClear = LINES.every((line) => check.diff?.[line.key] === '0')
+            const matched = Boolean(check.rows_complete && check.diff?.bank === '0')
+            const settled = Boolean(check.rows_complete && diffClear)
             const reportType = check.report_type === '1' ? 'Основной' : check.report_type === '2' ? 'По выкупам' : check.report_type
             if (!check.header || !check.detail || !check.diff) return null
             return (
-              <div key={check.report_id || check.period_from} className="mt-6">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div key={check.report_id || check.period_from} className="flex min-h-0 flex-1 flex-col pt-4">
+                <div className="flex shrink-0 flex-wrap items-center gap-3">
                   <div className="text-sm text-slate-600">
                     № {check.report_id} · {check.seller || 'Продавец WB'} · {reportType} · {check.period_from} — {check.period_to}
                   </div>
@@ -258,39 +512,115 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                       ? (matched ? 'Строки сходятся с шапкой до копейки' : `Расхождение итога: ${money(check.diff.bank, currency)}`)
                       : `Строки ещё не все: ${check.row_count ?? 0}`}
                   </div>
+                  <div className="ml-auto flex flex-wrap items-center gap-3">
+                    <div className="relative">
+                      <button type="button" className={`elestet-btn elestet-btn-compact${columnMenu ? ' is-on' : ''}`} aria-label="Колонки" aria-expanded={columnMenu} onClick={() => setColumnMenu((open) => !open)}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+                      </button>
+                      {columnMenu && (
+                        <>
+                          <button type="button" className="fixed inset-0 z-10 cursor-default" aria-label="Закрыть" onClick={() => setColumnMenu(false)} />
+                          <div className="absolute left-0 z-20 mt-1 max-h-80 w-64 overflow-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+                            {reportView === 'summary' && <div className="px-2 py-1 text-sm text-slate-500">У сводной строки, отдельных колонок нет.</div>}
+                            {REPORT_COLUMN_GROUPS.filter((group) => group.id === reportView).map((group) => (
+                              <div key={group.id}>
+                                {group.columns.map((column) => (
+                                  <label key={column.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm text-slate-700 hover:bg-slate-50">
+                                    <input type="checkbox" checked={!hiddenColumns[group.id].includes(column.id)} onChange={() => toggleColumn(group.id, column.id)} />
+                                    {column.label}
+                                  </label>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {REPORT_VIEWS.map((view) => (
+                        <button
+                          key={view.id}
+                          type="button"
+                          onClick={() => setReportView(view.id)}
+                          className={reportView === view.id ? 'elestet-btn elestet-btn-primary' : 'elestet-btn is-quiet'}
+                        >
+                          {view.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" className="elestet-btn" onClick={() => setCostScope('report')}>Себестоимость</button>
+                  </div>
                 </div>
-                <table className="mt-3 w-full text-left text-sm">
-                  <thead className="text-slate-500">
-                    <tr>
-                      <th className="py-2 font-medium">Строка</th>
-                      <th className="py-2 font-medium">Шапка WB</th>
-                      <th className="py-2 font-medium">Сумма строк</th>
-                      <th className="py-2 font-medium">Разница</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {LINES.map((line) => (
-                      <tr key={line.key} className={line.key === 'bank' ? 'border-t border-slate-200 font-medium text-slate-900' : 'text-slate-700'}>
-                        <td className="py-1.5">{line.label}</td>
-                        <td>{money(check.header?.[line.key], currency)}</td>
-                        <td>{money(check.detail?.[line.key], currency)}</td>
-                        <td>{money(check.diff?.[line.key], currency)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="mt-3 text-sm text-slate-500">
-                  Формула шапки даёт {money(check.header_formula, currency)}. Итог WB: {money(check.header.bank, currency)}.
-                  {check.cashback_discount != null && ` Компенсация скидки лояльности ${money(check.cashback_discount, currency)} уже внутри продажи.`}
-                  {check.payment_schedule ? ` Срок перечисления: ${check.payment_schedule}.` : ''}
-                  {' '}Агентский НДС в строках сохранён и повторно не вычитается.
-                </p>
+                {reportView !== 'summary' && (
+                  <FinanceReportSheets kind={reportView} rows={sheetRows} currency={currency} loading={sheetLoading} error={sheetError} hidden={hiddenColumns[reportView]} photos={photoByNm} adByNm={adByNm} adNote={adNote} detailPage={detailPage} detailTotal={detailTotal} onDetailPage={setDetailPage} />
+                )}
+                {reportView === 'summary' && <div className="min-h-0 flex-1 overflow-auto">
+                <div className="mt-3 grid grid-cols-2 gap-x-10">
+                  {[LINES.slice(0, 5), LINES.slice(5, 10)].map((side) => (
+                    <table key={side[0].key} className="w-full text-left text-sm">
+                      <thead className="text-slate-500">
+                        <tr>
+                          <th className="py-2 font-medium">Строка</th>
+                          {!settled && <th className="py-2 font-medium">Шапка WB</th>}
+                          <th className="py-2 text-right font-medium">Результат</th>
+                          {!settled && <th className="py-2 text-right font-medium">Разница</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {side.map((line) => (
+                          <Fragment key={line.key}>
+                            <tr className="text-slate-700">
+                              <td className="py-1.5 pr-3">{line.label}</td>
+                              {!settled && <td className="py-1.5 text-right">{money(check.header?.[line.key], currency)}</td>}
+                              <td className="py-1.5 text-right">{money(check.detail?.[line.key], currency)}</td>
+                              {!settled && <td className="py-1.5 text-right">{money(check.diff?.[line.key], currency)}</td>}
+                            </tr>
+                            {line.key === 'deduction' && deductionLines?.reportId === check.report_id && deductionLines.lines.map((item) => (
+                              <tr key={item.label} className="text-slate-500">
+                                <td className="py-1 pl-6 pr-3">{item.label}</td>
+                                {!settled && <td />}
+                                <td className="py-1 text-right">{money(item.cents, currency)}</td>
+                                {!settled && <td />}
+                              </tr>
+                            ))}
+                          </Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+                  ))}
+                </div>
+                <div className="mt-2 border-t border-slate-200 pt-1 text-sm">
+                  <div className="flex items-baseline justify-between py-1.5 font-medium text-slate-900">
+                    <span>Итого к оплате</span>
+                    <span className="flex gap-8">
+                      {!settled && <span>{money(check.header?.bank, currency)}</span>}
+                      <span>{money(check.detail?.bank, currency)}</span>
+                      {!settled && <span>{money(check.diff?.bank, currency)}</span>}
+                    </span>
+                  </div>
+                  {matched && profitCost?.reportId === check.report_id && (
+                    <div className="flex items-baseline justify-between py-1.5 font-medium text-slate-900">
+                      <span>Общая себестоимость</span>
+                      <span>{money(profitCost.cost, currency)}</span>
+                    </div>
+                  )}
+                  {matched && profitCost?.reportId === check.report_id && (
+                    <div className="flex items-baseline justify-between py-1.5 font-semibold text-slate-900">
+                      <span>Чистая прибыль</span>
+                      <span>{money(minusCents(check.header.bank, profitCost.cost), currency)}</span>
+                    </div>
+                  )}
+                </div>
+                </div>}
               </div>
             )
           })}
+          </div>
         </div>
+        )}
         </>}
       </div>
+      <FinanceCostModal open={costScope !== null} scope={costScope ?? 'report'} storeId={storeId} reportId={costScope === 'report' ? pickedId : ''} onClose={() => setCostScope(null)} />
     </div>
   )
 }
