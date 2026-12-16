@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ClipboardEvent } from 'react'
 import { Modal } from '../ui/Modal'
-import { parseFinanceCostPairs, saveFinanceCostRows, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
+import { parseFinanceCostPairs, saveFinanceCostRows, unknownFinanceCostMessage, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
 import type { KizWbProduct } from '../../services/kizLinkService'
 
 type DraftRow = { nmId: string; cost: string }
@@ -28,6 +28,7 @@ export function FinanceCostPasteDialog({
 }) {
   const [rows, setRows] = useState<DraftRow[]>(() => Array.from({ length: START_ROWS }, blank))
   const [errors, setErrors] = useState<string[]>([])
+  const [errorRows, setErrorRows] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
 
   const byNm = new Map(products.map((product) => [String(product.nm_id), product]))
@@ -48,6 +49,7 @@ export function FinanceCostPasteDialog({
     const matrix = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n$/, '').split('\n').map((line) => line.split('\t').map((cell) => cell.trim()))
     if (matrix.some((cells) => cells.slice(2).some((cell) => cell))) {
       setErrors(['Нужны две колонки: «Артикул WB» и «Себестоимость».'])
+      setErrorRows([])
       return
     }
     let block = matrix
@@ -56,6 +58,7 @@ export function FinanceCostPasteDialog({
     if (block.every((cells) => cells.every((cell) => !cell))) return
     const twoColumns = block.some((cells) => cells.length > 1)
     setErrors([])
+    setErrorRows([])
     setRows((current) => {
       const next = current.map((row) => ({ ...row }))
       block.forEach((cells, offset) => {
@@ -84,11 +87,13 @@ export function FinanceCostPasteDialog({
 
   async function apply() {
     if (busy) return
+    setErrorRows([])
     const parsed = parseFinanceCostPairs(rows.map((row, index) => ({ sourceRow: index + 1, nmId: row.nmId, costText: row.cost })))
-    const unknown = parsed.rows.flatMap((row) => byNm.has(row.nmId) ? [] : [`Строка ${row.sourceRow}: артикул WB ${row.nmId} не найден в этом магазине.`])
+    const unknown = parsed.rows.flatMap((row) => byNm.has(row.nmId) ? [] : [unknownFinanceCostMessage(row.sourceRow, row.nmId)])
     const messages = [...parsed.errors, ...unknown]
     if (messages.length || parsed.rows.length === 0) {
       setErrors(messages.length ? messages : ['Нет ни одной цены.'])
+      setErrorRows([...parsed.errorRows, ...parsed.rows.flatMap((row) => byNm.has(row.nmId) ? [] : [row.sourceRow])])
       return
     }
     setBusy(true)
@@ -122,19 +127,23 @@ export function FinanceCostPasteDialog({
       <div className="space-y-3">
         <p className="text-sm text-slate-500">Две колонки, как в шаблоне. Ctrl+V вставляет скопированный блок, Ctrl+C копирует заполненные строки. Пустые строки не записываются.</p>
         {errors.length > 0 && (
-          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="max-h-36 overflow-y-auto rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             <p className="font-bold">Список не записан</p>
             <ul className="mt-1 list-disc space-y-1 pl-5">{errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul>
           </div>
         )}
         <div className="overflow-hidden rounded-2xl border border-slate-200">
-          <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+          <div className="grid grid-cols-[3rem_1fr_11rem] border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+            <div className="border-r border-slate-200 px-2 py-2 text-right">№</div>
             <div className="border-r border-slate-200 px-3 py-2">Артикул WB</div>
             <div className="px-3 py-2 text-right">Себестоимость</div>
           </div>
           <div className="max-h-[46vh] overflow-y-auto">
-            {rows.map((row, index) => (
-              <div key={index} className="grid grid-cols-2 border-b border-slate-200 last:border-b-0">
+            {rows.map((row, index) => {
+              const bad = errorRows.includes(index + 1)
+              return (
+              <div key={index} className={`grid grid-cols-[3rem_1fr_11rem] border-b border-slate-200 last:border-b-0 ${bad ? 'bg-red-50' : ''}`}>
+                <div className={`border-r border-slate-200 px-2 py-2 text-right text-xs ${bad ? 'font-semibold text-red-600' : 'text-slate-400'}`}>{index + 1}</div>
                 <input
                   value={row.nmId}
                   onChange={(event) => write(index, 'nmId', event.target.value)}
@@ -142,7 +151,7 @@ export function FinanceCostPasteDialog({
                   onCopy={onCopy}
                   inputMode="numeric"
                   aria-label={`Артикул WB, строка ${index + 1}`}
-                  className="min-w-0 border-r border-slate-200 px-3 py-2 font-mono text-sm outline-none focus:bg-emerald-50"
+                  className={`min-w-0 border-r border-slate-200 px-3 py-2 font-mono text-sm outline-none focus:bg-emerald-50 ${bad ? 'bg-red-50' : ''}`}
                 />
                 <input
                   value={row.cost}
@@ -151,15 +160,16 @@ export function FinanceCostPasteDialog({
                   onCopy={onCopy}
                   inputMode="decimal"
                   aria-label={`Себестоимость, строка ${index + 1}`}
-                  className="min-w-0 px-3 py-2 text-right text-sm outline-none focus:bg-emerald-50"
+                  className={`min-w-0 px-3 py-2 text-right text-sm outline-none focus:bg-emerald-50 ${bad ? 'bg-red-50' : ''}`}
                 />
               </div>
-            ))}
+              )
+            })}
           </div>
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => setRows((current) => [...current, ...Array.from({ length: 8 }, blank)])} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50">Добавить строки</button>
-          <button type="button" onClick={() => { setRows(Array.from({ length: START_ROWS }, blank)); setErrors([]) }} className="rounded-xl px-3 py-2 text-sm font-medium text-slate-500 hover:bg-slate-50">Очистить</button>
+          <button type="button" onClick={() => { setRows(Array.from({ length: START_ROWS }, blank)); setErrors([]); setErrorRows([]) }} className="rounded-xl px-3 py-2 text-sm font-medium text-slate-500 hover:bg-slate-50">Очистить</button>
         </div>
       </div>
     </Modal>

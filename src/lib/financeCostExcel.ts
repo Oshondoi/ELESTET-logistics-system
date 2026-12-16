@@ -15,36 +15,61 @@ const parseCostCell = (value: string) => {
   return Math.round(Number(normalized) * 100) / 100
 }
 
-export function parseFinanceCostPairs(entries: { sourceRow: number; nmId: string; costText: string }[]): { rows: FinanceCostExcelRow[]; errors: string[] } {
+const shownArticle = (nmId: string) => /^\d+$/.test(nmId) ? nmId : `«${nmId}»`
+
+export function parseFinanceCostPairs(entries: { sourceRow: number; nmId: string; costText: string }[]): { rows: FinanceCostExcelRow[]; errors: string[]; errorRows: number[] } {
   const rows: FinanceCostExcelRow[] = []
   const errors: string[] = []
-  const seen = new Set<string>()
+  const errorRows: number[] = []
+  const seen = new Map<string, number>()
+  const reject = (sourceRow: number, message: string) => {
+    errors.push(`Строка ${sourceRow}: ${message}`)
+    errorRows.push(sourceRow)
+  }
   entries.forEach((entry) => {
     const nmId = entry.nmId.trim().replace(/\.0$/, '')
     const costText = entry.costText.trim()
     if (!nmId && !costText) return
-    if (!nmId || !costText) {
-      errors.push(`Строка ${entry.sourceRow}: заполните артикул WB и себестоимость.`)
+    if (nmId && !/^\d+$/.test(nmId)) {
+      reject(entry.sourceRow, `артикул WB ${shownArticle(nmId)} неправильный.`)
       return
     }
-    if (!/^\d+$/.test(nmId)) {
-      errors.push(`Строка ${entry.sourceRow}: артикул WB должен быть числом.`)
+    if (!nmId) {
+      reject(entry.sourceRow, 'нет артикула WB.')
+      return
+    }
+    if (!costText) {
+      reject(entry.sourceRow, `артикул WB ${nmId} неправильный. Нет себестоимости.`)
       return
     }
     const cost = parseCostCell(costText)
     if (cost == null) {
-      errors.push(`Строка ${entry.sourceRow}: себестоимость должна быть числом 0 или больше, не больше двух знаков после запятой.`)
+      reject(entry.sourceRow, `артикул WB ${nmId} неправильный. Себестоимость «${costText}» не число.`)
       return
     }
-    if (seen.has(nmId)) {
-      errors.push(`Артикул WB ${nmId} указан дважды.`)
+    const firstRow = seen.get(nmId)
+    if (firstRow != null) {
+      reject(entry.sourceRow, `артикул WB ${nmId} неправильный. Он уже есть в строке ${firstRow}.`)
+      if (!errorRows.includes(firstRow)) reject(firstRow, `артикул WB ${nmId} неправильный. Он ещё раз в строке ${entry.sourceRow}.`)
+      const kept = rows.findIndex((row) => row.nmId === nmId)
+      if (kept >= 0) rows.splice(kept, 1)
       return
     }
-    seen.add(nmId)
+    seen.set(nmId, entry.sourceRow)
     rows.push({ sourceRow: entry.sourceRow, nmId, cost })
   })
   if (rows.length === 0 && errors.length === 0) errors.push('Нет ни одной цены.')
-  return { rows, errors }
+  const ordered = errors.map((message, index) => ({ message, row: errorRows[index] ?? Number.MAX_SAFE_INTEGER }))
+  ordered.sort((left, right) => left.row - right.row)
+  return {
+    rows,
+    errors: ordered.map((item) => item.message),
+    errorRows: ordered.flatMap((item) => item.row === Number.MAX_SAFE_INTEGER ? [] : [item.row]),
+  }
+}
+
+export function unknownFinanceCostMessage(sourceRow: number, nmId: string) {
+  return `Строка ${sourceRow}: артикул WB ${nmId} неправильный. Его нет в этом магазине.`
 }
 
 export async function saveFinanceCostRows(input: {

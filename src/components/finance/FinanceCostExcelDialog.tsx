@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Modal } from '../ui/Modal'
-import { downloadFinanceCostTemplate, parseFinanceCostExcel, saveFinanceCostRows, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
+import { downloadFinanceCostTemplate, parseFinanceCostExcel, saveFinanceCostRows, unknownFinanceCostMessage, type FinanceCostExcelRow } from '../../lib/financeCostExcel'
 import type { KizWbProduct } from '../../services/kizLinkService'
 
 export function FinanceCostExcelDialog({
@@ -25,7 +25,7 @@ export function FinanceCostExcelDialog({
   const [busy, setBusy] = useState<'template' | 'read' | 'save' | null>(null)
 
   const byNm = new Map(products.map((product) => [String(product.nm_id), product]))
-  const unknown = rows.flatMap((row) => byNm.has(row.nmId) ? [] : [`Строка ${row.sourceRow}: артикул WB ${row.nmId} не найден в этом магазине.`])
+  const unknown = rows.flatMap((row) => byNm.has(row.nmId) ? [] : [unknownFinanceCostMessage(row.sourceRow, row.nmId)])
   const blocked = errors.length > 0 || unknown.length > 0 || rows.length === 0
 
   async function download() {
