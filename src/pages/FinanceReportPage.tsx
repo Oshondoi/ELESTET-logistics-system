@@ -4,6 +4,7 @@ import { FinanceReportSheets, REPORT_COLUMN_GROUPS } from '../components/finance
 import { supabase } from '../lib/supabase'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
 import { Card } from '../components/ui/Card'
+import { showToast } from '../components/ui/Toast'
 import { ChromeTabs } from '../components/ui/ChromeTabs'
 import {
   financeFetchPaidStorage,
@@ -100,13 +101,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const dotDate = (value: string | null | undefined) => {
   const [year, month, day] = (value ?? '').slice(0, 10).split('-')
   return year && month && day ? `${day}.${month}.${year}` : ''
-}
-
-const periodLabel = (from: string | null | undefined, to: string | null | undefined) => {
-  const start = dotDate(from)
-  const end = dotDate(to)
-  if (start && end) return `${start}-${end}`
-  return start || end
 }
 
 const DASHBOARD_GROUPS: { title: string; columns: string; cards: { label: string; hint: string }[] }[] = [
@@ -250,6 +244,8 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [storageBusyId, setStorageBusyId] = useState('')
   const [profitCost, setProfitCost] = useState<{ reportId: string; cost: string; missing: string } | null>(null)
   const [message, setMessage] = useState('')
+  const [copiedReportId, setCopiedReportId] = useState('')
+  const copiedReportTimer = useRef<number | null>(null)
   const [busy, setBusy] = useState(false)
   const detailScope = `${storeId}:${pickedId}`
   const [detailScopeSeen, setDetailScopeSeen] = useState(detailScope)
@@ -781,16 +777,52 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
               const active = check.report_id === pickedId
               const saved = savedAdIds.includes(check.report_id ?? '')
               const storageSaved = paidStorageCovers(coveredStorageDates, check.period_from ?? '', check.period_to ?? '')
+              const periodFrom = dotDate(check.period_from)
+              const periodTo = dotDate(check.period_to)
+              const reportCopied = copiedReportId === check.report_id && check.report_id !== ''
               return (
                 <div key={check.report_id || check.period_from} className={`flex items-center gap-2 px-3 ${active ? 'bg-slate-100' : 'hover:bg-slate-50'}`}>
                   <button
                     type="button"
-                    onClick={() => setPickedId(check.report_id ?? '')}
+                    onClick={(event) => {
+                      setPickedId(check.report_id ?? '')
+                      const target = event.target
+                      const id = check.report_id ?? ''
+                      if (!(target instanceof Element) || !target.closest('[data-copy-report]') || !id) return
+                      void navigator.clipboard.writeText(id).then(
+                        () => {
+                          if (copiedReportTimer.current != null) window.clearTimeout(copiedReportTimer.current)
+                          setCopiedReportId(id)
+                          copiedReportTimer.current = window.setTimeout(() => {
+                            setCopiedReportId((current) => current === id ? '' : current)
+                            copiedReportTimer.current = null
+                          }, 1600)
+                        },
+                        () => showToast('Не удалось скопировать номер отчёта. Разрешите сайту доступ к буферу обмена и повторите попытку.', 'error'),
+                      )
+                    }}
                     className={`min-w-0 flex-1 py-2 text-left ${active ? 'font-medium text-slate-900' : 'text-slate-600'}`}
                   >
-                    <div className="truncate text-[13px] leading-4">{check.report_id}</div>
-                    {periodLabel(check.period_from, check.period_to) && (
-                      <div className="whitespace-nowrap text-[9px] font-bold leading-3 text-slate-900">{periodLabel(check.period_from, check.period_to)}</div>
+                    <div
+                      data-copy-report
+                      title={reportCopied ? 'Номер отчёта скопирован' : 'Скопировать номер отчёта'}
+                      className={`group inline-flex max-w-full cursor-copy items-center gap-1 rounded px-1 py-0.5 text-[13px] font-bold leading-4 transition-colors ${reportCopied ? 'bg-emerald-100 text-emerald-700' : 'text-[#3b82f6] hover:bg-blue-50 hover:text-[#1e40af]'}`}
+                    >
+                      <span className="truncate">{check.report_id}</span>
+                      {reportCopied ? (
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m5 12 4 4L19 6" /></svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" fill="none" stroke="currentColor" strokeWidth="1.8">
+                          <rect x="8" y="8" width="11" height="11" rx="2" />
+                          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+                        </svg>
+                      )}
+                    </div>
+                    {(periodFrom || periodTo) && (
+                      <div className="text-[13px] font-bold leading-4 text-slate-900">
+                        {periodFrom && <div className="whitespace-nowrap">{periodFrom}</div>}
+                        {periodTo && <div className="whitespace-nowrap">{periodTo}</div>}
+                      </div>
                     )}
                   </button>
                   <button
