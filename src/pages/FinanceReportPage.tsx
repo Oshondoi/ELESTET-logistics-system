@@ -6,7 +6,14 @@ import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
 import { Card } from '../components/ui/Card'
 import { ChromeTabs } from '../components/ui/ChromeTabs'
 import {
+  financeFetchPaidStorage,
   financeLoadReportAds,
+  financeLoadReportStorage,
+  financeLoadReportSummaryAds,
+  financeSavedStorageReports,
+  financeSaveReportStorage,
+  financeSaveReportSummaryAds,
+  financeSummaryAdvertByArticle,
   DETAIL_PAGE_SIZE,
   financeReportDeductions,
   financeReportDetail,
@@ -18,6 +25,7 @@ import {
   financeSavedAdReports,
   financeReportStatus,
   type FinanceDocumentCheck,
+  type FinanceStorageWeight,
   type FinanceMoneyLine,
   type FinanceSheetKind,
   type FinanceSheetRow,
@@ -40,12 +48,47 @@ const LINES: { key: keyof FinanceMoneyLine; label: string }[] = [
 
 const minusCents = (left: string, right: string) => (BigInt(left) - BigInt(right)).toString()
 
+const commissionText = (revenue: string | null, forPay: string | null | undefined, acquiring: string | null | undefined, currency: string) => {
+  if (revenue == null || forPay == null || forPay === '' || acquiring == null || acquiring === '') return '—'
+  const kept = (BigInt(forPay) + BigInt(acquiring)).toString()
+  const percent = commissionPercent(revenue, kept)
+  if (percent == null) return '—'
+  return `${money(minusCents(revenue, kept), currency)} / ${percent}`
+}
+
+const commissionPercent = (retail: string | null | undefined, forPay: string | null | undefined) => {
+  if (retail == null || retail === '' || forPay == null || forPay === '') return null
+  const base = BigInt(retail)
+  if (base === 0n) return null
+  const diff = base - BigInt(forPay)
+  const absBase = base < 0n ? -base : base
+  const absDiff = diff < 0n ? -diff : diff
+  const hundredths = (absDiff * 10000n + absBase / 2n) / absBase
+  const whole = (hundredths / 100n).toString()
+  const frac = (hundredths % 100n).toString().padStart(2, '0')
+  return `${diff < 0n ? '−' : ''}${whole},${frac}%`
+}
+
+const pieces = (value: string | null | undefined) => {
+  if (value == null || value === '') return null
+  const negative = value.startsWith('-')
+  const digits = value.replace('-', '')
+  return `${negative ? '−' : ''}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} шт`
+}
+
 const money = (cents: string | null | undefined, currency: string) => {
   if (cents == null || cents === '') return '—'
   const negative = cents.startsWith('-')
   const digits = cents.replace('-', '').padStart(3, '0')
   const whole = digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
   return `${negative ? '−' : ''}${whole},${digits.slice(-2)} ${currency}`.trim()
+}
+
+const shareText = (amount: string | null | undefined, base: string | null, currency: string) => {
+  if (amount == null || amount === '' || base == null || base === '') return '—'
+  const percent = commissionPercent(base, minusCents(base, amount))
+  if (percent == null) return '—'
+  return `${money(amount, currency)} / ${percent}`
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -189,10 +232,15 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [detailTotal, setDetailTotal] = useState(0)
   const [deductionLines, setDeductionLines] = useState<{ reportId: string; lines: { label: string; cents: string }[] } | null>(null)
   const [adByNm, setAdByNm] = useState<Record<string, string> | null>(null)
+  const [summaryByNm, setSummaryByNm] = useState<Record<string, string> | null>(null)
+  const [summaryMeta, setSummaryMeta] = useState<{ documentCents: string; chargedCents: string; unsplitCents: string } | null>(null)
   const [photoByNm, setPhotoByNm] = useState<Record<string, string>>({})
   const [adNote, setAdNote] = useState('')
   const [savedAdIds, setSavedAdIds] = useState<string[]>([])
   const [adBusyId, setAdBusyId] = useState('')
+  const [storageWeights, setStorageWeights] = useState<FinanceStorageWeight[] | null>(null)
+  const [savedStorageIds, setSavedStorageIds] = useState<string[]>([])
+  const [storageBusyId, setStorageBusyId] = useState('')
   const [profitCost, setProfitCost] = useState<{ reportId: string; cost: string; missing: string } | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -313,7 +361,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   }, [reportView, storeId, pickedId, costScope, detailPage])
 
   useEffect(() => {
-    if (reportView !== 'summary' || !storeId || !pickedId) return
+    if (reportView === 'detail' || !storeId || !pickedId) return
     let cancelled = false
     financeReportDeductions(storeId, pickedId)
       .then((lines) => { if (!cancelled) setDeductionLines({ reportId: pickedId, lines }) })
@@ -327,6 +375,9 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     financeSavedAdReports(storeId)
       .then((ids) => { if (!cancelled) setSavedAdIds(ids) })
       .catch(() => { if (!cancelled) setSavedAdIds([]) })
+    financeSavedStorageReports(storeId)
+      .then((ids) => { if (!cancelled) setSavedStorageIds(ids) })
+      .catch(() => { if (!cancelled) setSavedStorageIds([]) })
     return () => { cancelled = true }
   }, [storeId])
 
@@ -334,6 +385,9 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     if ((reportView !== 'article' && reportView !== 'barcode') || !storeId || !pickedId) return
     let cancelled = false
     setAdByNm(null)
+    setSummaryByNm(null)
+    setSummaryMeta(null)
+    setStorageWeights(null)
     setAdNote('')
     financeLoadReportAds(storeId, pickedId)
       .then((result) => {
@@ -346,15 +400,62 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       .catch((error: unknown) => {
         if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённый рекламный расход не прочитался.')
       })
+    financeLoadReportStorage(storeId, pickedId)
+      .then((result) => { if (!cancelled && result) setStorageWeights(result) })
+      .catch((error: unknown) => {
+        if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённое хранение не прочиталось.')
+      })
+    financeLoadReportSummaryAds(storeId, pickedId)
+      .then((result) => {
+        if (cancelled || !result) return
+        const byNm: Record<string, string> = {}
+        result.rows.forEach((row) => { byNm[row.nm_id] = row.sum_cents })
+        setSummaryByNm(byNm)
+        setSummaryMeta({ documentCents: result.documentCents, chargedCents: result.chargedCents, unsplitCents: result.unsplitCents })
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённая сводка рекламы не прочиталась.')
+      })
     return () => { cancelled = true }
   }, [reportView, storeId, pickedId])
+
+  const saveReportStorage = async (check: FinanceDocumentCheck) => {
+    if (!storeId || !check.report_id || !check.period_from || !check.period_to || storageBusyId) return
+    setStorageBusyId(check.report_id)
+    setMessage(`WB формирует отчёт хранения ${check.report_id} за ${check.period_from} — ${check.period_to}`)
+    try {
+      let taskId = ''
+      let rows: FinanceStorageWeight[] | null = null
+      for (let attempt = 0; attempt < 24; attempt += 1) {
+        const result = await financeFetchPaidStorage(storeId, check.period_from, check.period_to, taskId)
+        if (result.status === 'done') {
+          rows = result.rows
+          break
+        }
+        taskId = result.taskId
+        setMessage(`WB формирует отчёт хранения ${check.report_id}. Ждём готовности.`)
+        await sleep(5000)
+      }
+      if (!rows) throw new Error('WB ещё формирует отчёт хранения. Нажмите кнопку ещё раз через минуту.')
+      await financeSaveReportStorage(storeId, check.report_id, check.period_from, check.period_to, rows)
+      setSavedStorageIds((current) => current.includes(check.report_id ?? '') ? current : [...current, check.report_id ?? ''])
+      if (check.report_id === pickedId) setStorageWeights(rows)
+      setMessage(`Хранение ${check.report_id} разложено по артикулам за ${check.period_from} — ${check.period_to}`)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Хранение не сохранилось')
+    } finally {
+      setStorageBusyId('')
+    }
+  }
 
   const saveReportAds = async (check: FinanceDocumentCheck) => {
     if (!storeId || !check.report_id || !check.period_from || !check.period_to || adBusyId) return
     setAdBusyId(check.report_id)
     setMessage(`Берём рекламный расход ${check.report_id} за ${check.period_from} — ${check.period_to}`)
+    let cabinetsSaved = false
     try {
       const result = await financeSaveReportAds(storeId, check.report_id, check.period_from, check.period_to)
+      cabinetsSaved = true
       setSavedAdIds((current) => current.includes(check.report_id ?? '') ? current : [...current, check.report_id ?? ''])
       if (check.report_id === pickedId) {
         const byNm: Record<string, string> = {}
@@ -362,9 +463,34 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
         setAdByNm(byNm)
         setAdNote(result.unsplitCents !== '0' ? 'Часть списаний за даты отчёта не разложилась по артикулам.' : '')
       }
-      setMessage(`Рекламный расход ${check.report_id} сохранён за ${check.period_from} — ${check.period_to}`)
+      setMessage(`Берём сводку рекламы ${check.report_id} по документам удержания`)
+      const lines = await financeReportDeductions(storeId, check.report_id)
+      const promo = lines.filter((line) => /продвижен/i.test(line.label))
+      const nums = [...new Set(promo.flatMap((line) => {
+        const match = line.label.match(/документ\s*№\s*(\d+)/i)
+        return match ? [match[1]] : []
+      }))]
+      const documentCents = promo.reduce((sum, line) => (BigInt(sum) + BigInt(line.cents || '0')).toString(), '0')
+      if (promo.length > 0 && nums.length === 0) {
+        setMessage(`Кабинеты ${check.report_id} сохранены. В строке «WB Продвижение» нет номера документа, сводка не разобрана.`)
+        return
+      }
+      const summary = nums.length
+        ? await financeSummaryAdvertByArticle(storeId, check.period_from, check.period_to, nums)
+        : { rows: [], unsplitCents: '0', chargedCents: '0', dateFrom: check.period_from, dateTo: check.period_to }
+      await financeSaveReportSummaryAds(storeId, check.report_id, summary, documentCents)
+      if (check.report_id === pickedId) {
+        const byNm: Record<string, string> = {}
+        summary.rows.forEach((row) => { byNm[row.nm_id] = row.sum_cents })
+        setSummaryByNm(byNm)
+        setSummaryMeta({ documentCents, chargedCents: summary.chargedCents, unsplitCents: summary.unsplitCents })
+      }
+      setMessage(nums.length
+        ? `Реклама ${check.report_id} сохранена. Сводка по документам ${nums.join(', ')}.`
+        : `Реклама ${check.report_id} сохранена. В удержаниях нет «WB Продвижение».`)
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Рекламный расход не сохранился')
+      const text = error instanceof Error ? error.message : 'Рекламный расход не сохранился'
+      setMessage(cabinetsSaved ? `Кабинеты сохранены. Сводка не сохранилась: ${text}` : text)
     } finally {
       setAdBusyId('')
     }
@@ -507,6 +633,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
             {checks.map((check) => {
               const active = check.report_id === pickedId
               const saved = savedAdIds.includes(check.report_id ?? '')
+              const storageSaved = savedStorageIds.includes(check.report_id ?? '')
               return (
                 <div key={check.report_id || check.period_from} className={`flex items-center gap-2 px-3 ${active ? 'bg-slate-100' : 'hover:bg-slate-50'}`}>
                   <button
@@ -528,6 +655,16 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                     onClick={() => void saveReportAds(check)}
                   >
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 10v4l8 3V7L6 10z" /><path d="M14 9.5a2.4 2.4 0 0 1 0 5" /></svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`elestet-btn elestet-btn-compact shrink-0 ${storageSaved ? 'is-spent-ready' : 'is-spent'}`}
+                    aria-label="Хранение"
+                    title="Забрать хранение за даты отчёта"
+                    disabled={!check.report_id || !check.period_from || !check.period_to || storageBusyId !== ''}
+                    onClick={() => void saveReportStorage(check)}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 9 12 4l9 5-9 5-9-5z" /><path d="M3 9v6l9 5 9-5V9" /></svg>
                   </button>
                 </div>
               )
@@ -558,7 +695,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                         ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
                         : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>}
                     </button>
-                    <div className="relative">
+                    <div className="relative z-40">
                       <button type="button" className={`elestet-btn elestet-btn-compact${columnMenu ? ' is-on' : ''}`} aria-label="Колонки" aria-expanded={columnMenu} onClick={() => setColumnMenu((open) => !open)}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
                       </button>
@@ -597,11 +734,11 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                   </div>
                 </div>
                 {reportView !== 'summary' && (
-                  <FinanceReportSheets kind={reportView} rows={sheetRows} currency={currency} loading={sheetLoading} error={sheetError} hidden={hiddenColumns[reportView]} photos={photoByNm} adByNm={adByNm} adNote={adNote} detailPage={detailPage} detailTotal={detailTotal} onDetailPage={setDetailPage} />
+                  <FinanceReportSheets kind={reportView} rows={sheetRows} currency={currency} loading={sheetLoading} error={sheetError} hidden={hiddenColumns[reportView]} photos={photoByNm} adByNm={adByNm} summaryByNm={summaryByNm} summaryMeta={summaryMeta} storageWeights={storageWeights} storageDocumentCents={check.detail?.storage ?? check.header?.storage ?? null} adNote={adNote} detailPage={detailPage} detailTotal={detailTotal} onDetailPage={setDetailPage} />
                 )}
                 {reportView === 'summary' && <div className="min-h-0 flex-1 overflow-auto">
-                <div className="mt-3 grid grid-cols-2 gap-x-10">
-                  {[LINES.slice(0, 5), LINES.slice(5, 10)].map((side) => (
+                <div className="mt-3 grid grid-cols-2 items-start gap-x-10">
+                  {[LINES.slice(0, 2), LINES.slice(2, 10)].map((side) => (
                     <table key={side[0].key} className="w-full text-left text-sm">
                       <thead className="text-slate-500">
                         <tr>
@@ -612,14 +749,62 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                         </tr>
                       </thead>
                       <tbody>
+                        {side[0].key === 'retail' && (
+                          <tr className="text-slate-700">
+                            <td className="py-1.5 pr-3">Продажа без вычета СПП</td>
+                            {!settled && <td />}
+                            <td className="py-1.5 text-right">{money(check.retail_before_spp, currency)}</td>
+                            {!settled && <td />}
+                          </tr>
+                        )}
+                        {side[0].key === 'retail' && (
+                          <tr className="text-slate-700">
+                            <td className="py-1.5 pr-3">Возвраты</td>
+                            {!settled && <td />}
+                            <td className="py-1.5 text-right">{money(check.return_before_spp, currency)}</td>
+                            {!settled && <td />}
+                          </tr>
+                        )}
+                        {side[0].key === 'retail' && (
+                          <tr className="text-slate-700">
+                            <td className="py-1.5 pr-3">Выручка без вычета СПП</td>
+                            {!settled && <td />}
+                            <td className="py-1.5 text-right">{money(check.retail_before_spp != null && check.return_before_spp != null ? minusCents(check.retail_before_spp, check.return_before_spp) : null, currency)}</td>
+                            {!settled && <td />}
+                          </tr>
+                        )}
+                        {side[0].key === 'retail' && (
+                          <tr className="text-slate-700">
+                            <td className="py-1.5 pr-3">СПП</td>
+                            {!settled && <td />}
+                            <td className="py-1.5 text-right">{shareText(check.retail_before_spp != null && check.return_before_spp != null && check.detail?.retail != null ? minusCents(minusCents(check.retail_before_spp, check.return_before_spp), check.detail.retail) : null, check.retail_before_spp != null && check.return_before_spp != null ? minusCents(check.retail_before_spp, check.return_before_spp) : null, currency)}</td>
+                            {!settled && <td />}
+                          </tr>
+                        )}
                         {side.map((line) => (
                           <Fragment key={line.key}>
                             <tr className="text-slate-700">
                               <td className="py-1.5 pr-3">{line.label}</td>
                               {!settled && <td className="py-1.5 text-right">{money(check.header?.[line.key], currency)}</td>}
-                              <td className="py-1.5 text-right">{money(check.detail?.[line.key], currency)}</td>
-                              {!settled && <td className="py-1.5 text-right">{money(check.diff?.[line.key], currency)}</td>}
+                              <td className="py-1.5 text-right">{line.key === 'retail' && pieces(check.sale_qty) ? `${money(check.detail?.[line.key], currency)} / ${pieces(check.sale_qty)}` : money(check.detail?.[line.key], currency)}</td>
+                              {!settled &&                               <td className="py-1.5 text-right">{money(check.diff?.[line.key], currency)}</td>}
                             </tr>
+                            {line.key === 'retail' && (
+                              <tr className="text-slate-700">
+                                <td className="py-1.5 pr-3">Комиссия</td>
+                                {!settled && <td />}
+                                <td className="py-1.5 text-right">{commissionText(check.retail_before_spp != null && check.return_before_spp != null ? minusCents(check.retail_before_spp, check.return_before_spp) : null, check.detail?.for_pay, check.acquiring_cents, currency)}</td>
+                                {!settled && <td />}
+                              </tr>
+                            )}
+                            {line.key === 'retail' && (
+                              <tr className="text-slate-700">
+                                <td className="py-1.5 pr-3">Эквайринг</td>
+                                {!settled && <td />}
+                                <td className="py-1.5 text-right">{shareText(check.acquiring_cents, check.retail_before_spp != null && check.return_before_spp != null ? minusCents(check.retail_before_spp, check.return_before_spp) : null, currency)}</td>
+                                {!settled && <td />}
+                              </tr>
+                            )}
                             {line.key === 'deduction' && deductionLines && deductionLines.reportId === check.report_id && deductionLines.lines.map((item) => (
                               <tr key={item.label} className="text-slate-500">
                                 <td className="py-1 pl-6 pr-3">{item.label}</td>

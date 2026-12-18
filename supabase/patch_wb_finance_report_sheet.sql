@@ -6,6 +6,9 @@
 -- Supply is the WB supply number. No number: the KIZ finds that supply.
 -- A supply without a saved price falls through.
 -- Buyout is sales divided by deliveries to the buyer.
+-- Buyout and return amounts are the retail price with the agreed discount. Sale lines for buyout, return lines for the return.
+-- Revenue is that same price, sales minus returns, so the SPP is still inside the sum.
+-- Acquiring is the payment-service fee: sales added, returns subtracted, document type only.
 -- deliveryAmount lives on the logistics lines. A return document is not that denominator.
 
 drop function if exists public.wb_finance_report_sheet(uuid, text, text);
@@ -80,9 +83,9 @@ begin
       case when raw->>'docTypeName' = 'Продажа' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric) else 0 end as sold_qty,
       case when raw->>'docTypeName' = 'Возврат' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric) else 0 end as return_qty,
       case
-        when coalesce(raw->>'docTypeName', '') = 'Возврат' or coalesce(raw->>'sellerOperName', '') = 'Возврат'
-          then -abs(public.wb_money_cents(raw->>'retailAmount'))
-        else public.wb_money_cents(raw->>'retailAmount')
+        when raw->>'docTypeName' = 'Продажа' then public.wb_money_cents(raw->>'retailPriceWithDisc')
+        when raw->>'docTypeName' = 'Возврат' then -public.wb_money_cents(raw->>'retailPriceWithDisc')
+        else 0
       end as retail_cents,
       case
         when coalesce(raw->>'docTypeName', '') = 'Возврат' or coalesce(raw->>'sellerOperName', '') = 'Возврат'
@@ -91,8 +94,39 @@ begin
       end as for_pay_cents,
       public.wb_money_cents(raw->>'deliveryService') as logistics_cents,
       case
-        when coalesce(raw->>'docTypeName', '') = 'Возврат' or coalesce(raw->>'sellerOperName', '') = 'Возврат'
-          then abs(public.wb_money_cents(raw->>'forPay'))
+        when coalesce(raw->>'bonusTypeName', '') like 'От клиента%'
+          or coalesce(raw->>'bonusTypeName', '') = 'Возврат брака (К продавцу)'
+          then public.wb_money_cents(raw->>'deliveryService')
+        else 0
+      end as logistics_from_cents,
+      case
+        when coalesce(raw->>'bonusTypeName', '') like 'К клиенту%'
+          then public.wb_money_cents(raw->>'deliveryService')
+        else 0
+      end as logistics_to_cents,
+      case
+        when coalesce(raw->>'bonusTypeName', '') like 'От клиента%'
+          then abs(coalesce(nullif(raw->>'returnAmount', ''), '0')::numeric)
+        when coalesce(raw->>'bonusTypeName', '') = 'Возврат брака (К продавцу)'
+          then abs(coalesce(nullif(raw->>'deliveryAmount', ''), '0')::numeric)
+        else 0
+      end as logistics_from_qty,
+      case
+        when coalesce(raw->>'bonusTypeName', '') like 'К клиенту%'
+          then abs(coalesce(nullif(raw->>'deliveryAmount', ''), '0')::numeric)
+        else 0
+      end as logistics_to_qty,
+      case
+        when raw->>'docTypeName' = 'Возврат' then -abs(public.wb_money_cents(raw->>'acquiringFee'))
+        when raw->>'docTypeName' = 'Продажа' then public.wb_money_cents(raw->>'acquiringFee')
+        else 0
+      end as acquiring_cents,
+      case
+        when raw->>'docTypeName' = 'Продажа' then public.wb_money_cents(raw->>'retailPriceWithDisc')
+        else 0
+      end as sold_amount_cents,
+      case
+        when raw->>'docTypeName' = 'Возврат' then public.wb_money_cents(raw->>'retailPriceWithDisc')
         else 0
       end as return_amount_cents,
       public.wb_money_cents(raw->>'penalty') as penalty_cents,
@@ -141,6 +175,12 @@ begin
       coalesce(sum(retail_cents), 0) as retail_cents,
       coalesce(sum(for_pay_cents), 0) as for_pay_cents,
       coalesce(sum(logistics_cents), 0) as logistics_cents,
+      coalesce(sum(logistics_from_cents), 0) as logistics_from_cents,
+      coalesce(sum(logistics_to_cents), 0) as logistics_to_cents,
+      coalesce(sum(logistics_from_qty), 0) as logistics_from_qty,
+      coalesce(sum(logistics_to_qty), 0) as logistics_to_qty,
+      coalesce(sum(acquiring_cents), 0) as acquiring_cents,
+      coalesce(sum(sold_amount_cents), 0) as sold_amount_cents,
       coalesce(sum(return_amount_cents), 0) as return_amount_cents,
       coalesce(sum(penalty_cents), 0) as penalty_cents,
       coalesce(sum(delivery_qty), 0) as delivery_qty,
@@ -160,11 +200,17 @@ begin
     'tech_size', tech_size,
     'sold_qty', sold_qty::bigint::text,
     'return_qty', return_qty::bigint::text,
+    'sold_amount_cents', sold_amount_cents::bigint::text,
     'return_amount_cents', return_amount_cents::bigint::text,
     'net_qty', (sold_qty - return_qty)::bigint::text,
     'retail_cents', retail_cents::bigint::text,
     'for_pay_cents', for_pay_cents::bigint::text,
     'logistics_cents', logistics_cents::bigint::text,
+    'logistics_from_cents', logistics_from_cents::bigint::text,
+    'logistics_to_cents', logistics_to_cents::bigint::text,
+    'logistics_from_qty', logistics_from_qty::bigint::text,
+    'logistics_to_qty', logistics_to_qty::bigint::text,
+    'acquiring_cents', acquiring_cents::bigint::text,
     'after_logistics_cents', (for_pay_cents - logistics_cents)::bigint::text,
     'penalty_cents', penalty_cents::bigint::text,
     'delivery_qty', delivery_qty::bigint::text,

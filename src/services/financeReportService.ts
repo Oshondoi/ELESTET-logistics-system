@@ -28,6 +28,10 @@ export interface FinanceDocumentCheck {
   report_type?: string | null
   payment_schedule?: string | null
   cashback_discount?: string | null
+  retail_before_spp?: string | null
+  return_before_spp?: string | null
+  acquiring_cents?: string | null
+  sale_qty?: string | null
   header_formula?: string | null
   header?: FinanceMoneyLine
   detail?: FinanceMoneyLine
@@ -82,16 +86,28 @@ export interface FinanceSheetRow {
   retail_cents?: string
   for_pay_cents?: string
   logistics_cents?: string
+  logistics_from_cents?: string | null
+  logistics_to_cents?: string | null
+  logistics_from_qty?: string | null
+  logistics_to_qty?: string | null
+  logistics_sum_cents?: string | null
+  logistics_sum_qty?: string | null
+  acquiring_cents?: string | null
+  acquiring_rate?: string | null
+  commission_cents?: string | null
+  commission_rate?: string | null
   after_logistics_cents?: string
   cost_cents?: string | null
   profit_cents?: string | null
   profit_per_cents?: string | null
   logistics_per_cents?: string | null
+  sold_amount_cents?: string | null
   return_amount_cents?: string | null
   penalty_cents?: string | null
   buyout_pct?: string | null
   delivery_qty?: string | null
   ad_cents?: string | null
+  ad_summary_cents?: string | null
   net_profit_cents?: string | null
   sale_dt?: string
   doc_type?: string
@@ -231,6 +247,188 @@ export const financeSaveReportAds = async (storeId: string, reportId: string, da
   }, { onConflict: 'store_id,report_id' })
   if (header.error) throw new Error(header.error.message)
   return result
+}
+
+export type FinanceSummaryAdResult = {
+  rows: { nm_id: string; sum_cents: string }[]
+  unsplitCents: string
+  chargedCents: string
+  documentCents: string
+  dateFrom: string
+  dateTo: string
+}
+
+export const financeSummaryAdvertByArticle = async (storeId: string, dateFrom: string, dateTo: string, updNums: string[]) => {
+  if (!supabase) throw new Error('База не настроена. Обновите страницу.')
+  const { data, error } = await supabase.functions.invoke<{
+    rows?: { nm_id: string; sum_cents: string }[]
+    unsplit_cents?: string
+    charged_cents?: string
+    date_from?: string
+    date_to?: string
+    error?: string
+  }>('wb-advert', {
+    body: { action: 'summary_spend', store_id: storeId, date_from: dateFrom, date_to: dateTo, upd_nums: updNums },
+  })
+  if (error) throw new Error(error.message)
+  if (data?.error) throw new Error(data.error === 'no_adv_permission' ? 'У ключа нет доступа к продвижению' : data.error)
+  return {
+    rows: data?.rows ?? [],
+    unsplitCents: data?.unsplit_cents ?? '0',
+    chargedCents: data?.charged_cents ?? '0',
+    dateFrom: data?.date_from ?? dateFrom,
+    dateTo: data?.date_to ?? dateTo,
+  }
+}
+
+export const financeLoadReportSummaryAds = async (storeId: string, reportId: string): Promise<FinanceSummaryAdResult | null> => {
+  const header = await adsTable().from('wb_finance_report_summary_ad_fetches').select('date_from, date_to, document_cents, charged_cents, unsplit_cents').eq('store_id', storeId).eq('report_id', reportId).maybeSingle() as {
+    data: { date_from?: string; date_to?: string; document_cents?: string | number | null; charged_cents?: string | number | null; unsplit_cents?: string | number | null } | null
+    error: { message: string } | null
+  }
+  if (header.error) throw new Error(header.error.message)
+  if (!header.data) return null
+  const rows = await adsTable().from('wb_finance_report_summary_ads').select('nm_id, ad_cents').eq('store_id', storeId).eq('report_id', reportId) as {
+    data: { nm_id?: string | number; ad_cents?: string | number }[] | null
+    error: { message: string } | null
+  }
+  if (rows.error) throw new Error(rows.error.message)
+  return {
+    rows: (rows.data ?? []).map((row) => ({ nm_id: String(row.nm_id ?? ''), sum_cents: String(row.ad_cents ?? '0') })),
+    unsplitCents: String(header.data.unsplit_cents ?? '0'),
+    chargedCents: String(header.data.charged_cents ?? '0'),
+    documentCents: String(header.data.document_cents ?? '0'),
+    dateFrom: String(header.data.date_from ?? ''),
+    dateTo: String(header.data.date_to ?? ''),
+  }
+}
+
+export const financeSaveReportSummaryAds = async (
+  storeId: string,
+  reportId: string,
+  result: { rows: { nm_id: string; sum_cents: string }[]; unsplitCents: string; chargedCents: string; dateFrom: string; dateTo: string },
+  documentCents: string,
+) => {
+  const table = adsTable()
+  const rows = result.rows.filter((row) => row.nm_id).map((row) => ({
+    store_id: storeId,
+    report_id: reportId,
+    nm_id: row.nm_id,
+    ad_cents: row.sum_cents,
+  }))
+  if (rows.length) {
+    const saved = await table.from('wb_finance_report_summary_ads').upsert(rows, { onConflict: 'store_id,report_id,nm_id' })
+    if (saved.error) throw new Error(saved.error.message)
+    const removed = await table.from('wb_finance_report_summary_ads').delete().eq('store_id', storeId).eq('report_id', reportId).not('nm_id', 'in', `(${rows.map((row) => row.nm_id).join(',')})`)
+    if (removed.error) throw new Error(removed.error.message)
+  } else {
+    const removed = await table.from('wb_finance_report_summary_ads').delete().eq('store_id', storeId).eq('report_id', reportId)
+    if (removed.error) throw new Error(removed.error.message)
+  }
+  const header = await table.from('wb_finance_report_summary_ad_fetches').upsert({
+    store_id: storeId,
+    report_id: reportId,
+    date_from: result.dateFrom.slice(0, 10),
+    date_to: result.dateTo.slice(0, 10),
+    document_cents: documentCents,
+    charged_cents: result.chargedCents,
+    unsplit_cents: result.unsplitCents,
+    fetched_at: new Date().toISOString(),
+  }, { onConflict: 'store_id,report_id' })
+  if (header.error) throw new Error(header.error.message)
+}
+
+export type FinanceStorageWeight = { nm_id: string; barcode: string; weight: string }
+
+type StorageQuery = {
+  eq: (column: string, value: string) => StorageQuery
+  range: (from: number, to: number) => Promise<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>
+} & Promise<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>
+
+const storageDb = () => {
+  if (!supabase) throw new Error('База не настроена. Обновите страницу.')
+  return supabase as unknown as {
+    from: (table: string) => {
+      select: (columns: string) => StorageQuery
+      upsert: (values: unknown[] | unknown, options: { onConflict: string }) => Promise<{ error: { message: string } | null }>
+      delete: () => { eq: (column: string, value: string) => { eq: (column: string, value: string) => Promise<{ error: { message: string } | null }> } }
+    }
+  }
+}
+
+export const financeSavedStorageReports = async (storeId: string) => {
+  const { data, error } = await storageDb().from('wb_finance_report_storage_fetches').select('report_id').eq('store_id', storeId)
+  if (error) throw new Error(error.message)
+  return (data ?? []).map((row) => String(row.report_id ?? '')).filter(Boolean)
+}
+
+export const financeLoadReportStorage = async (storeId: string, reportId: string) => {
+  const db = storageDb()
+  const header = await db.from('wb_finance_report_storage_fetches').select('report_id').eq('store_id', storeId).eq('report_id', reportId) as {
+    data: Record<string, unknown>[] | null
+    error: { message: string } | null
+  }
+  if (header.error) throw new Error(header.error.message)
+  if (!header.data?.length) return null
+  const rows: FinanceStorageWeight[] = []
+  for (let from = 0; ; from += 1000) {
+    const page = await db.from('wb_finance_report_storage').select('nm_id,barcode,weight').eq('store_id', storeId).eq('report_id', reportId).range(from, from + 999)
+    if (page.error) throw new Error(page.error.message)
+    const list = page.data ?? []
+    list.forEach((row) => rows.push({ nm_id: String(row.nm_id ?? ''), barcode: String(row.barcode ?? ''), weight: String(row.weight ?? '0') }))
+    if (list.length < 1000) break
+  }
+  return rows
+}
+
+export const financeFetchPaidStorage = async (storeId: string, dateFrom: string, dateTo: string, taskId = '') => {
+  if (!supabase) throw new Error('База не настроена. Обновите страницу.')
+  const { data, error } = await supabase.functions.invoke<{
+    status?: string
+    task_id?: string
+    rows?: FinanceStorageWeight[]
+    error?: string
+  }>('wb-paid-storage', {
+    body: { store_id: storeId, date_from: dateFrom, date_to: dateTo, task_id: taskId },
+  })
+  if (error) {
+    let message = error.message
+    try {
+      const body = await (error as { context?: { json?: () => Promise<{ error?: string }> } }).context?.json?.()
+      if (body?.error) message = body.error
+    } catch { /* ответ без JSON */ }
+    throw new Error(message)
+  }
+  if (data?.error) throw new Error(data.error)
+  if (data?.status === 'done') return { status: 'done' as const, rows: data.rows ?? [] }
+  if (data?.status === 'processing' && data.task_id) return { status: 'processing' as const, taskId: data.task_id }
+  throw new Error('Отчёт хранения не получен')
+}
+
+export const financeSaveReportStorage = async (storeId: string, reportId: string, dateFrom: string, dateTo: string, rows: FinanceStorageWeight[]) => {
+  const db = storageDb()
+  const removed = await db.from('wb_finance_report_storage').delete().eq('store_id', storeId).eq('report_id', reportId)
+  if (removed.error) throw new Error(removed.error.message)
+  for (let index = 0; index < rows.length; index += 400) {
+    const chunk = rows.slice(index, index + 400).filter((row) => row.nm_id).map((row) => ({
+      store_id: storeId,
+      report_id: reportId,
+      nm_id: row.nm_id,
+      barcode: row.barcode,
+      weight: row.weight,
+    }))
+    if (!chunk.length) continue
+    const saved = await db.from('wb_finance_report_storage').upsert(chunk, { onConflict: 'store_id,report_id,nm_id,barcode' })
+    if (saved.error) throw new Error(saved.error.message)
+  }
+  const header = await db.from('wb_finance_report_storage_fetches').upsert({
+    store_id: storeId,
+    report_id: reportId,
+    date_from: dateFrom.slice(0, 10),
+    date_to: dateTo.slice(0, 10),
+    fetched_at: new Date().toISOString(),
+  }, { onConflict: 'store_id,report_id' })
+  if (header.error) throw new Error(header.error.message)
 }
 
 export const financeProductPhotos = async (storeId: string) => {

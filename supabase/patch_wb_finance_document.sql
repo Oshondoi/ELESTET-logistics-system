@@ -93,6 +93,10 @@ declare
   header_bank bigint;
   detail_for_pay bigint;
   detail_retail bigint;
+  detail_retail_before_spp bigint;
+  detail_return_before_spp bigint;
+  detail_acquiring_cents bigint;
+  detail_sale_qty bigint;
   detail_delivery bigint;
   detail_storage bigint;
   detail_acceptance bigint;
@@ -139,6 +143,17 @@ begin
         then -abs(public.wb_money_cents(raw->>'retailAmount'))
       else public.wb_money_cents(raw->>'retailAmount')
     end), 0),
+    coalesce(sum(public.wb_money_cents(raw->>'retailPriceWithDisc')) filter (
+      where raw->>'docTypeName' = 'Продажа'
+    ), 0),
+    coalesce(sum(public.wb_money_cents(raw->>'retailPriceWithDisc')) filter (
+      where raw->>'docTypeName' = 'Возврат'
+    ), 0),
+    coalesce(sum(case
+      when raw->>'docTypeName' = 'Возврат' then -abs(public.wb_money_cents(raw->>'acquiringFee'))
+      when raw->>'docTypeName' = 'Продажа' then public.wb_money_cents(raw->>'acquiringFee')
+      else 0
+    end), 0),
     coalesce(sum(public.wb_money_cents(raw->>'deliveryService')), 0),
     coalesce(sum(public.wb_money_cents(raw->>'paidStorage')), 0),
     coalesce(sum(public.wb_money_cents(raw->>'paidAcceptance')), 0),
@@ -146,10 +161,15 @@ begin
     coalesce(sum(public.wb_money_cents(raw->>'penalty')), 0),
     coalesce(sum(public.wb_money_cents(raw->>'additionalPayment')), 0),
     coalesce(sum(public.wb_money_cents(raw->>'cashbackAmount')), 0),
-    coalesce(sum(public.wb_money_cents(raw->>'cashbackCommissionChange')), 0)
+    coalesce(sum(public.wb_money_cents(raw->>'cashbackCommissionChange')), 0),
+    coalesce(sum(case
+      when raw->>'docTypeName' = 'Продажа' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
+      when raw->>'docTypeName' = 'Возврат' then -abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
+      else 0
+    end), 0)::bigint
   into
-    detail_for_pay, detail_retail, detail_delivery, detail_storage, detail_acceptance,
-    detail_deduction, detail_penalty, detail_additional, detail_cashback, detail_loyalty_fee
+    detail_for_pay, detail_retail, detail_retail_before_spp, detail_return_before_spp, detail_acquiring_cents, detail_delivery, detail_storage, detail_acceptance,
+    detail_deduction, detail_penalty, detail_additional, detail_cashback, detail_loyalty_fee, detail_sale_qty
   from public.wb_finance_document_rows
   where document_id = doc.id;
 
@@ -175,6 +195,10 @@ begin
     'report_type', doc.raw->>'reportType',
     'payment_schedule', doc.raw->>'paymentSchedule',
     'cashback_discount', public.wb_money_cents(doc.raw->>'cashbackDiscountSum')::text,
+    'retail_before_spp', detail_retail_before_spp::text,
+    'return_before_spp', detail_return_before_spp::text,
+    'acquiring_cents', detail_acquiring_cents::text,
+    'sale_qty', detail_sale_qty::text,
     'header_formula', header_bank_formula::text,
     'header', jsonb_build_object(
       'retail', header_retail::text,
