@@ -14,7 +14,7 @@
 - Patch `supabase/patch_apply_awaiting.sql`. `teksher_operations.apply_awaiting` is boolean and starts null. Null means never checked. True means the emission still waits for the first print-and-apply. False means that step is already accepted and the check queue skips the row.
 - `next_apply_checks` and `count_apply_checks` are service-role only. They see emission orders whose flag is not false, nulls first, then waiting rows, newest `created_at_teksher` first, at most 100.
 - `list_teksher_operations_page` returns `apply_awaiting` on each item. Upserts that omit the column do not clear it.
-- `teksher-auth` action `check_apply_batch` asks Teksher `/operations/{id}/ready` for that batch and writes only an explicit true or false. The single-row print path writes the same column. Business rules: `memory-bank/components/kiz.md`.
+- `teksher-auth` action `check_apply_batch` asks Teksher `/operations/{id}/ready` for that batch and writes only an explicit true or false. The single-row print path writes the same column. On 18.12.2026 the Teksher API base became `https://mzkm-facade.teksher.kg`; `teksher-auth` version 67 and `tnved-sync` version 13 are deployed. Business rules: `memory-bank/components/kiz.md`.
 
 ## Transgran operations source (applied to production 10.12.2026)
 

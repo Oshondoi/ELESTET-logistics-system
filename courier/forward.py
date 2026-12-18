@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Пересылает один запрос на label.teksher.kg. Пароли Teksher не хранит."""
+"""Пересылает один запрос на API Teksher. Пароли Teksher не хранит."""
 
 import json
 import os
@@ -16,7 +16,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 OPENER = urllib.request.build_opener(NoRedirect)
 
-ORIGIN = "https://label.teksher.kg"
+ORIGINS = (
+    "https://label.teksher.kg",
+    "https://mzkm-facade.teksher.kg",
+)
 SECRET = os.environ["COURIER_SECRET"]
 PORT = int(os.environ.get("COURIER_PORT", "8787"))
 MAX_BODY = 20_000_000
@@ -50,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, "text/plain", b"bad json")
             return
         url = str(job.get("url") or "")
-        if url != ORIGIN and not url.startswith(ORIGIN + "/"):
+        if not any(url == origin or url.startswith(origin + "/") for origin in ORIGINS):
             self._send(403, "text/plain", b"forbidden")
             return
         method = str(job.get("method") or "GET").upper()

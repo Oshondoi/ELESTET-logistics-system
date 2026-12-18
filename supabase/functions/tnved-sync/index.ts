@@ -6,7 +6,7 @@ import { routedFetch as fetch } from '../_shared/teksherRoute.ts'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 
-const FACADE = 'https://label.teksher.kg/facade'
+const FACADE = 'https://mzkm-facade.teksher.kg'
 const BASE = `${FACADE}/api/v1`
 
 const cors = {
@@ -29,7 +29,12 @@ async function tkLogin(login: string, password: string): Promise<string> {
   })
   if (!r.ok) {
     const txt = await r.text().catch(() => '')
-    throw new Error(`Teksher login failed (${r.status}): ${txt.slice(0, 200)}`)
+    let detail = txt.trim()
+    try {
+      const parsed = JSON.parse(txt) as { message?: unknown }
+      if (typeof parsed?.message === 'string' && parsed.message.trim()) detail = parsed.message.trim()
+    } catch { /* тело не JSON */ }
+    throw new Error(detail ? `Ошибка входа в Teksher (${r.status}): ${detail.slice(0, 200)}` : `Ошибка входа в Teksher (${r.status})`)
   }
   const d = await r.json() as Record<string, unknown>
   const token = (d?.data as Record<string, unknown>)?.access_token ?? d.access_token

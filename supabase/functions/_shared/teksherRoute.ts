@@ -1,7 +1,11 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-const ORIGIN = 'https://label.teksher.kg'
+const ORIGINS = ['https://label.teksher.kg', 'https://mzkm-facade.teksher.kg']
 const nativeFetch = globalThis.fetch.bind(globalThis)
+
+function isTeksher(url: string): boolean {
+  return ORIGINS.some((origin) => url === origin || url.startsWith(`${origin}/`))
+}
 
 let cached: { mode: 'direct' | 'courier'; until: number } | null = null
 
@@ -24,7 +28,7 @@ async function mode(): Promise<'direct' | 'courier'> {
 
 export async function routedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  if (!url.startsWith(ORIGIN)) return nativeFetch(input, init)
+  if (!isTeksher(url)) return nativeFetch(input, init)
   if (await mode() === 'direct') return nativeFetch(input, init)
 
   const courier = Deno.env.get('TEKSHER_COURIER_URL')?.replace(/\/$/, '')
@@ -33,7 +37,7 @@ export async function routedFetch(input: RequestInfo | URL, init?: RequestInit):
   }
   const headers = new Headers(init?.headers)
   const secret = Deno.env.get('TEKSHER_COURIER_SECRET') ?? ''
-  return nativeFetch(`${courier}/forward`, {
+  const forwarded = await nativeFetch(`${courier}/forward`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-courier-secret': secret },
     body: JSON.stringify({
@@ -43,4 +47,9 @@ export async function routedFetch(input: RequestInfo | URL, init?: RequestInit):
       body: typeof init?.body === 'string' ? init.body : null,
     }),
   })
+  if (forwarded.status === 403) {
+    const text = await forwarded.clone().text()
+    if (text.trim() === 'forbidden') return nativeFetch(input, init)
+  }
+  return forwarded
 }

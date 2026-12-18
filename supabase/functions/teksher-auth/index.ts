@@ -7,7 +7,7 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
 
-const FACADE = 'https://label.teksher.kg/facade'
+const FACADE = 'https://mzkm-facade.teksher.kg'
 const BASE = `${FACADE}/api/v1`
 const ORDER_BASE = `${FACADE}/order/api/v1`
 const TRANSGRAN_BASE = `${FACADE}/transgran/api/v1`
@@ -32,7 +32,12 @@ async function tkLogin(login: string, password: string): Promise<string> {
   })
   if (!r.ok) {
     const t = await r.text()
-    throw new Error(`Ошибка входа в Teksher (${r.status}): ${t}`)
+    let detail = t.trim()
+    try {
+      const parsed = JSON.parse(t) as { message?: unknown }
+      if (typeof parsed?.message === 'string' && parsed.message.trim()) detail = parsed.message.trim()
+    } catch { /* тело не JSON */ }
+    throw new Error(detail ? `Ошибка входа в Teksher (${r.status}): ${detail}` : `Ошибка входа в Teksher (${r.status})`)
   }
   const d = await r.json() as Record<string, unknown>
   const token = (d?.data as Record<string, unknown>)?.access_token ?? d.access_token

@@ -1,5 +1,11 @@
 # Tech Context
 
+## Teksher API — 18.12.2026
+
+- База вызовов `https://mzkm-facade.teksher.kg`. Пути без `/facade`: `/oauth/login`, `/api/v1`, `/order/api/v1`, `/transgran/api/v1`, `/product_groups_marking`. Сайт кабинета остаётся `https://label.teksher.kg`.
+- `teksher-auth` версия 67 и `tnved-sync` версия 13 развёрнуты 18.12.2026, `verify_jwt` по-прежнему выключен, вход проверяет сама функция. Голый PATCH тела функции не использовать.
+- `supabase/functions/_shared/teksherRoute.ts` узнаёт оба хоста. При ответе курьера `403` и теле `forbidden` вызов идёт напрямую. `courier/forward.py` в репозитории пускает оба хоста. На VDS этот файл 18.12.2026 не выкладывался.
+
 ## Трансгран из операций — 10.12.2026
 
 - В production применён `supabase/patch_transgran_from_operations.sql`. Есть `list_transgran_print_operations(uuid)` и `prepare_transgran_from_operations(uuid, text[], date, date)`. `transgran_shipments.source_kind` принимает `operation`. У `transgran_items` вид пары `operation` может быть без `source_pair_id`. Значение по умолчанию `product_group_alias` — пустая строка.
@@ -7,7 +13,7 @@
 
 ## Teksher courier — 09.12.2026
 
-- Вызовы `https://label.teksher.kg` из `teksher-auth` и `tnved-sync` идут через `supabase/functions/_shared/teksherRoute.ts`. Режим читается из `public.teksher_route` (`direct` или `courier`), кэш 3 секунды. Патч `supabase/patch_teksher_route.sql` применён в production.
+- На 09.12.2026 вызовы шли на `https://label.teksher.kg` через `supabase/functions/_shared/teksherRoute.ts`. С 18.12.2026 адрес API другой, это верхний раздел. Режим по-прежнему читается из `public.teksher_route` (`direct` или `courier`), кэш 3 секунды. Патч `supabase/patch_teksher_route.sql` применён в production.
 - При `courier` функция шлёт `POST {TEKSHER_COURIER_URL}/forward` с заголовком `x-courier-secret`. Адрес и секрет лежат только в секретах Supabase. В репозитории и в Memory Bank их нет.
 - Приёмник — `courier/forward.py` на VDS hosting.kg в Бишкеке, `195.38.164.247`. Слушает `127.0.0.1:8787`, наружу его отдаёт nginx. Редирект Teksher не превращается в страницу входа: обработчик `NoRedirect`.
 - Переключатель на странице КИЗов один на все магазины. Код — коммит `c6a0793`. Пока в базе `direct`, курьер простаивает.
