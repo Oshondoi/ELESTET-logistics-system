@@ -74,6 +74,11 @@ export const financeReportRows = (accountId: string, storeId: string, reportId: 
 
 export type FinanceSheetKind = 'article' | 'barcode' | 'detail'
 
+export interface FinanceSaleLine {
+  size?: string | null
+  price?: string | number | null
+}
+
 export interface FinanceSheetRow {
   article?: string
   title?: string
@@ -82,6 +87,9 @@ export interface FinanceSheetRow {
   tech_size?: string | null
   sold_qty?: string
   return_qty?: string
+  compensation_qty?: string
+  compensation_cents?: string
+  sale_lines?: FinanceSaleLine[] | null
   net_qty?: string
   retail_cents?: string
   for_pay_cents?: string
@@ -114,6 +122,7 @@ export interface FinanceSheetRow {
   operation?: string
   quantity?: string
   storage_cents?: string
+  storage_only?: boolean
   acceptance_cents?: string
   deduction_cents?: string
   supply_id?: string
@@ -350,39 +359,69 @@ export const financeSaveReportSummaryAds = async (
 export type FinanceStorageWeight = { nm_id: string; barcode: string; weight: string; date?: string }
 export type FinanceStorageDay = { date: string; cents: string }
 
-type StorageQuery = {
-  eq: (column: string, value: string) => StorageQuery
-  range: (from: number, to: number) => Promise<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>
-} & Promise<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>
+type StorageResult = { data: Record<string, unknown>[] | null; error: { message: string } | null }
+
+type StorageFilter = {
+  eq: (column: string, value: string) => StorageFilter
+  gte: (column: string, value: string) => StorageFilter
+  lte: (column: string, value: string) => StorageFilter
+  range: (from: number, to: number) => Promise<StorageResult>
+} & Promise<StorageResult>
 
 const storageDb = () => {
   if (!supabase) throw new Error('База не настроена. Обновите страницу.')
   return supabase as unknown as {
     from: (table: string) => {
-      select: (columns: string) => StorageQuery
+      select: (columns: string) => StorageFilter
       upsert: (values: unknown[] | unknown, options: { onConflict: string }) => Promise<{ error: { message: string } | null }>
-      delete: () => { eq: (column: string, value: string) => { eq: (column: string, value: string) => Promise<{ error: { message: string } | null }> } }
+      delete: () => StorageFilter
     }
   }
 }
 
-export const financeSavedStorageReports = async (storeId: string) => {
-  const { data, error } = await storageDb().from('wb_finance_report_storage_fetches').select('report_id').eq('store_id', storeId)
-  if (error) throw new Error(error.message)
-  return (data ?? []).map((row) => String(row.report_id ?? '')).filter(Boolean)
+export const eachStorageDate = (dateFrom: string, dateTo: string) => {
+  const dates: string[] = []
+  let cursor = dateFrom.slice(0, 10)
+  const end = dateTo.slice(0, 10)
+  while (cursor && cursor <= end && dates.length < 400) {
+    dates.push(cursor)
+    const [year, month, day] = cursor.split('-').map(Number)
+    cursor = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10)
+  }
+  return dates
 }
 
-export const financeLoadReportStorage = async (storeId: string, reportId: string) => {
+export const paidStorageCovers = (dates: string[], dateFrom: string, dateTo: string) => {
+  if (!dateFrom || !dateTo) return false
+  const have = new Set(dates)
+  return eachStorageDate(dateFrom, dateTo).every((date) => have.has(date))
+}
+
+export const paidStorageDates = async (storeId: string) => {
   const db = storageDb()
-  const header = await db.from('wb_finance_report_storage_fetches').select('report_id').eq('store_id', storeId).eq('report_id', reportId) as {
-    data: Record<string, unknown>[] | null
-    error: { message: string } | null
+  const dates: string[] = []
+  for (let from = 0; ; from += 1000) {
+    const page = await db.from('wb_paid_storage_days').select('storage_date').eq('store_id', storeId).range(from, from + 999)
+    if (page.error) throw new Error(page.error.message)
+    const list = page.data ?? []
+    list.forEach((row) => {
+      const date = String(row.storage_date ?? '').slice(0, 10)
+      if (date) dates.push(date)
+    })
+    if (list.length < 1000) break
   }
-  if (header.error) throw new Error(header.error.message)
-  if (!header.data?.length) return null
+  return dates
+}
+
+export const loadPaidStorage = async (storeId: string, dateFrom: string, dateTo: string) => {
+  const db = storageDb()
+  const covered = await db.from('wb_paid_storage_days').select('storage_date').eq('store_id', storeId).gte('storage_date', dateFrom.slice(0, 10)).lte('storage_date', dateTo.slice(0, 10))
+  if (covered.error) throw new Error(covered.error.message)
+  const have = new Set((covered.data ?? []).map((row) => String(row.storage_date ?? '').slice(0, 10)))
+  if (!eachStorageDate(dateFrom, dateTo).every((date) => have.has(date))) return null
   const rows: FinanceStorageWeight[] = []
   for (let from = 0; ; from += 1000) {
-    const page = await db.from('wb_finance_report_storage').select('nm_id,barcode,weight,storage_date').eq('store_id', storeId).eq('report_id', reportId).range(from, from + 999)
+    const page = await db.from('wb_paid_storage').select('nm_id,barcode,weight,storage_date').eq('store_id', storeId).gte('storage_date', dateFrom.slice(0, 10)).lte('storage_date', dateTo.slice(0, 10)).range(from, from + 999)
     if (page.error) throw new Error(page.error.message)
     const list = page.data ?? []
     list.forEach((row) => rows.push({
@@ -420,31 +459,30 @@ export const financeFetchPaidStorage = async (storeId: string, dateFrom: string,
   throw new Error('Отчёт хранения не получен')
 }
 
-export const financeSaveReportStorage = async (storeId: string, reportId: string, dateFrom: string, dateTo: string, rows: FinanceStorageWeight[]) => {
+export const savePaidStorage = async (storeId: string, dateFrom: string, dateTo: string, rows: FinanceStorageWeight[]) => {
   const db = storageDb()
-  const removed = await db.from('wb_finance_report_storage').delete().eq('store_id', storeId).eq('report_id', reportId)
+  const from = dateFrom.slice(0, 10)
+  const to = dateTo.slice(0, 10)
+  const removed = await db.from('wb_paid_storage').delete().eq('store_id', storeId).gte('storage_date', from).lte('storage_date', to)
   if (removed.error) throw new Error(removed.error.message)
-  for (let index = 0; index < rows.length; index += 400) {
-    const chunk = rows.slice(index, index + 400).filter((row) => row.nm_id && row.date).map((row) => ({
+  const accepted = rows.filter((row) => row.nm_id && row.date && row.date >= from && row.date <= to)
+  for (let index = 0; index < accepted.length; index += 400) {
+    const chunk = accepted.slice(index, index + 400).map((row) => ({
       store_id: storeId,
-      report_id: reportId,
       storage_date: row.date,
       nm_id: row.nm_id,
       barcode: row.barcode,
       weight: row.weight,
     }))
-    if (!chunk.length) continue
-    const saved = await db.from('wb_finance_report_storage').upsert(chunk, { onConflict: 'store_id,report_id,storage_date,nm_id,barcode' })
+    const saved = await db.from('wb_paid_storage').upsert(chunk, { onConflict: 'store_id,storage_date,nm_id,barcode' })
     if (saved.error) throw new Error(saved.error.message)
   }
-  const header = await db.from('wb_finance_report_storage_fetches').upsert({
-    store_id: storeId,
-    report_id: reportId,
-    date_from: dateFrom.slice(0, 10),
-    date_to: dateTo.slice(0, 10),
-    fetched_at: new Date().toISOString(),
-  }, { onConflict: 'store_id,report_id' })
-  if (header.error) throw new Error(header.error.message)
+  const fetchedAt = new Date().toISOString()
+  const days = eachStorageDate(from, to).map((date) => ({ store_id: storeId, storage_date: date, fetched_at: fetchedAt }))
+  if (days.length) {
+    const marked = await db.from('wb_paid_storage_days').upsert(days, { onConflict: 'store_id,storage_date' })
+    if (marked.error) throw new Error(marked.error.message)
+  }
 }
 
 export const financeProductPhotos = async (storeId: string) => {

@@ -10,6 +10,7 @@
 -- Revenue is that same price, sales minus returns, so the SPP is still inside the sum.
 -- Acquiring is the payment-service fee: sales added, returns subtracted, document type only.
 -- deliveryAmount lives on the logistics lines. A return document is not that denominator.
+-- Voluntary return compensation stays inside sales pieces and for-pay. The sheet also returns its own pieces and money.
 
 drop function if exists public.wb_finance_report_sheet(uuid, text, text);
 
@@ -81,6 +82,26 @@ begin
       coalesce(nullif(btrim(raw->>'vendorCode'), ''), nullif(btrim(raw->>'title'), ''), nullif(btrim(raw->>'nmId'), '')) as article,
       nullif(btrim(raw->>'title'), '') as title,
       case when raw->>'docTypeName' = 'Продажа' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric) else 0 end as sold_qty,
+      case
+        when raw->>'sellerOperName' = 'Добровольная компенсация при возврате'
+          then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
+        else 0
+      end as compensation_qty,
+      case
+        when raw->>'sellerOperName' = 'Добровольная компенсация при возврате'
+          then public.wb_money_cents(raw->>'forPay')
+        else 0
+      end as compensation_cents,
+      case
+        when raw->>'docTypeName' = 'Продажа' and coalesce(raw->>'sellerOperName', '') = 'Продажа'
+          then jsonb_build_object(
+            'size', nullif(btrim(raw->>'techSize'), ''),
+            'price', public.wb_money_cents(raw->>'retailPriceWithDisc'),
+            'sale_dt', coalesce(raw->>'saleDt', ''),
+            'rrd_id', rrd_id
+          )
+        else null
+      end as sale_line,
       case when raw->>'docTypeName' = 'Возврат' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric) else 0 end as return_qty,
       case
         when raw->>'docTypeName' = 'Продажа' then public.wb_money_cents(raw->>'retailPriceWithDisc')
@@ -172,6 +193,15 @@ begin
       (array_agg(title) filter (where title is not null))[1] as title,
       coalesce(sum(sold_qty), 0) as sold_qty,
       coalesce(sum(return_qty), 0) as return_qty,
+      coalesce(sum(compensation_qty), 0) as compensation_qty,
+      coalesce(sum(compensation_cents), 0) as compensation_cents,
+      coalesce(
+        jsonb_agg(
+          jsonb_build_object('size', sale_line->>'size', 'price', sale_line->>'price')
+          order by sale_line->>'sale_dt', sale_line->>'rrd_id'
+        ) filter (where sale_line is not null),
+        '[]'::jsonb
+      ) as sale_lines,
       coalesce(sum(retail_cents), 0) as retail_cents,
       coalesce(sum(for_pay_cents), 0) as for_pay_cents,
       coalesce(sum(logistics_cents), 0) as logistics_cents,
@@ -200,6 +230,9 @@ begin
     'tech_size', tech_size,
     'sold_qty', sold_qty::bigint::text,
     'return_qty', return_qty::bigint::text,
+    'compensation_qty', compensation_qty::bigint::text,
+    'compensation_cents', compensation_cents::bigint::text,
+    'sale_lines', sale_lines,
     'sold_amount_cents', sold_amount_cents::bigint::text,
     'return_amount_cents', return_amount_cents::bigint::text,
     'net_qty', (sold_qty - return_qty)::bigint::text,

@@ -8,11 +8,12 @@ import { ChromeTabs } from '../components/ui/ChromeTabs'
 import {
   financeFetchPaidStorage,
   financeLoadReportAds,
-  financeLoadReportStorage,
+  loadPaidStorage,
   financeStorageDays,
   financeLoadReportSummaryAds,
-  financeSavedStorageReports,
-  financeSaveReportStorage,
+  paidStorageCovers,
+  paidStorageDates,
+  savePaidStorage,
   financeSaveReportSummaryAds,
   financeSummaryAdvertByArticle,
   DETAIL_PAGE_SIZE,
@@ -242,7 +243,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [adBusyId, setAdBusyId] = useState('')
   const [storageWeights, setStorageWeights] = useState<FinanceStorageWeight[] | null>(null)
   const [storageDays, setStorageDays] = useState<FinanceStorageDay[] | null>(null)
-  const [savedStorageIds, setSavedStorageIds] = useState<string[]>([])
+  const [coveredStorageDates, setCoveredStorageDates] = useState<string[]>([])
   const [storageBusyId, setStorageBusyId] = useState('')
   const [profitCost, setProfitCost] = useState<{ reportId: string; cost: string; missing: string } | null>(null)
   const [message, setMessage] = useState('')
@@ -378,9 +379,9 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     financeSavedAdReports(storeId)
       .then((ids) => { if (!cancelled) setSavedAdIds(ids) })
       .catch(() => { if (!cancelled) setSavedAdIds([]) })
-    financeSavedStorageReports(storeId)
-      .then((ids) => { if (!cancelled) setSavedStorageIds(ids) })
-      .catch(() => { if (!cancelled) setSavedStorageIds([]) })
+    paidStorageDates(storeId)
+      .then((dates) => { if (!cancelled) setCoveredStorageDates(dates) })
+      .catch(() => { if (!cancelled) setCoveredStorageDates([]) })
     return () => { cancelled = true }
   }, [storeId])
 
@@ -404,11 +405,14 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       .catch((error: unknown) => {
         if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённый рекламный расход не прочитался.')
       })
-    financeLoadReportStorage(storeId, pickedId)
-      .then((result) => { if (!cancelled && result) setStorageWeights(result) })
-      .catch((error: unknown) => {
-        if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённое хранение не прочиталось.')
-      })
+    const picked = checks.find((item) => item.report_id === pickedId)
+    if (picked?.period_from && picked.period_to) {
+      loadPaidStorage(storeId, picked.period_from, picked.period_to)
+        .then((result) => { if (!cancelled && result) setStorageWeights(result) })
+        .catch((error: unknown) => {
+          if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённое хранение не прочиталось.')
+        })
+    }
     financeStorageDays(storeId, pickedId)
       .then((days) => { if (!cancelled) setStorageDays(days) })
       .catch((error: unknown) => {
@@ -426,7 +430,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
         if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённая сводка рекламы не прочиталась.')
       })
     return () => { cancelled = true }
-  }, [reportView, storeId, pickedId])
+  }, [reportView, storeId, pickedId, checks])
 
   const saveReportStorage = async (check: FinanceDocumentCheck) => {
     if (!storeId || !check.report_id || !check.period_from || !check.period_to || storageBusyId) return
@@ -446,13 +450,15 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
         await sleep(5000)
       }
       if (!rows) throw new Error('WB ещё формирует отчёт хранения. Нажмите кнопку ещё раз через минуту.')
-      await financeSaveReportStorage(storeId, check.report_id, check.period_from, check.period_to, rows)
-      setSavedStorageIds((current) => current.includes(check.report_id ?? '') ? current : [...current, check.report_id ?? ''])
-      if (check.report_id === pickedId) {
-        setStorageWeights(rows)
-        setStorageDays(await financeStorageDays(storeId, check.report_id))
+      await savePaidStorage(storeId, check.period_from, check.period_to, rows)
+      const freshDates = await paidStorageDates(storeId)
+      setCoveredStorageDates(freshDates)
+      const picked = checks.find((item) => item.report_id === pickedId)
+      if (picked?.period_from && picked.period_to && picked.period_from <= check.period_to && picked.period_to >= check.period_from) {
+        setStorageWeights(await loadPaidStorage(storeId, picked.period_from, picked.period_to))
+        if (picked.report_id) setStorageDays(await financeStorageDays(storeId, picked.report_id))
       }
-      setMessage(`Хранение ${check.report_id} разложено по артикулам за ${check.period_from} — ${check.period_to}`)
+      setMessage(`Хранение за ${check.period_from} — ${check.period_to} обновлено`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Хранение не сохранилось')
     } finally {
@@ -645,7 +651,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
             {checks.map((check) => {
               const active = check.report_id === pickedId
               const saved = savedAdIds.includes(check.report_id ?? '')
-              const storageSaved = savedStorageIds.includes(check.report_id ?? '')
+              const storageSaved = paidStorageCovers(coveredStorageDates, check.period_from ?? '', check.period_to ?? '')
               return (
                 <div key={check.report_id || check.period_from} className={`flex items-center gap-2 px-3 ${active ? 'bg-slate-100' : 'hover:bg-slate-50'}`}>
                   <button
