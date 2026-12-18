@@ -166,6 +166,9 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
       : { key, numeric, dir: 'desc' })
   }
   const mark = (key: keyof FinanceSheetRow) => sort.key === key ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : ''
+  const visibleGroup = GROUP_HEAD.filter((column) => !hide.has(column.key))
+  const adMerged = visibleGroup.some((column) => column.key === 'ad_cents') && visibleGroup.some((column) => column.key === 'ad_summary_cents')
+  const groupColumns = adMerged ? visibleGroup.filter((column) => column.key !== 'ad_cents') : visibleGroup
   const textColumns = TEXT_HEAD.filter((column) => (column.show === 'always' || withSize) && !hide.has(column.key))
   const firstText = textColumns[0]?.key
   const pin = (key: string, head = false) => key === firstText
@@ -179,7 +182,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
   const buyout = BigInt(deliveries) === 0n ? null : ((BigInt(sold) * 100n) / BigInt(deliveries)).toString()
   const tableRef = useRef<HTMLTableElement>(null)
   const [splitWidths, setSplitWidths] = useState<Record<string, { l: number; r: number }>>({})
-  const measureKey = `${currency}\n${lines.map((row) => [row.nm_id, row.barcode, row.tech_size, row.sold_amount_cents, row.sold_qty, row.return_amount_cents, row.return_qty, row.retail_cents, row.net_qty, row.for_pay_cents, row.acquiring_cents, row.logistics_from_cents, row.logistics_to_cents, row.logistics_from_qty, row.logistics_to_qty].join('\t')).join('\n')}`
+  const measureKey = `${currency}\n${lines.map((row) => [row.nm_id, row.barcode, row.tech_size, row.sold_amount_cents, row.sold_qty, row.return_amount_cents, row.return_qty, row.retail_cents, row.net_qty, row.for_pay_cents, row.acquiring_cents, row.logistics_from_cents, row.logistics_to_cents, row.logistics_from_qty, row.logistics_to_qty, row.ad_summary_cents, row.ad_cents].join('\t')).join('\n')}`
   useLayoutEffect(() => {
     const table = tableRef.current
     if (!table) return
@@ -210,9 +213,17 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
       <span data-split={id} data-side="r" className="box-border shrink-0 whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 text-center" style={widths && widths.r > 0 ? { width: widths.r } : undefined}>{right}</span>
     </span>
   )
+  const adSort = (key: 'ad_summary_cents' | 'ad_cents', label: string) => {
+    const on = sort.key === key
+    return (
+      <button type="button" aria-label={label} title={label} onClick={() => choose(key, true)} className="inline-flex h-6 w-8 shrink-0 items-center justify-center gap-0.5 rounded border border-slate-200 text-[11px] leading-none text-slate-500">
+        {on ? (sort.dir === 'desc' ? '↓' : '↑') : <><span>↑</span><span>↓</span></>}
+      </button>
+    )
+  }
   const sortFace = (label: string, key: keyof FinanceSheetRow) => (
     <span className="inline-flex items-center">
-      <span className="whitespace-nowrap">{label}</span>
+      <span className="whitespace-normal">{label}</span>
       <span className="inline-block w-4 shrink-0 text-center">{sort.key === key ? (sort.dir === 'desc' ? '↓' : '↑') : ''}</span>
     </span>
   )
@@ -251,55 +262,55 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                 <button type="button" className="block w-full px-3 py-2 text-center font-medium" onClick={() => choose(column.key, false)}>{column.label}{mark(column.key)}</button>
               </th>
             ))}
-            {(() => {
-              const groupHead = GROUP_HEAD.filter((column) => !hide.has(column.key))
-              const adMerged = groupHead.some((column) => column.key === 'ad_cents') && groupHead.some((column) => column.key === 'ad_summary_cents')
-              return (adMerged ? groupHead.filter((column) => column.key !== 'ad_cents') : groupHead).map((column, index) => (
-              <th key={column.label} colSpan={adMerged && column.key === 'ad_summary_cents' ? 2 : undefined} className={`sticky top-0 z-20 bg-white text-center font-medium ${grid(textColumns.length === 0 && index === 0, true)}`}>
+            {groupColumns.map((column, index) => (
+              <th key={column.label} className={`sticky top-0 z-20 w-px bg-white text-center font-medium ${grid(textColumns.length === 0 && index === 0, true)}`}>
                 {column.kind === 'pair' && column.amountKey ? (
-                  <div className="relative flex flex-col items-center gap-1 px-3 py-2">
+                  <div className="relative flex w-full min-w-0 flex-col items-center gap-1 px-3 py-2">
                     {column.key === 'net_qty' && (
                       <span className="group/info absolute right-1 top-1">
                         <span className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-slate-800 font-serif text-[11px] italic leading-none text-white">i</span>
                         <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 hidden whitespace-nowrap rounded border border-slate-200 bg-white px-2 py-1 text-xs font-normal text-slate-600 shadow-sm group-hover/info:block">Формула = Выкуп - Возврат</span>
                       </span>
                     )}
-                    <span className="whitespace-nowrap">{column.label}</span>
-                    <span className="inline-flex shrink-0 items-center overflow-hidden rounded border border-slate-200">
-                      <button type="button" className="whitespace-nowrap px-1.5 py-0.5 font-medium" onClick={() => choose(column.amountKey!, true)}>{sortFace('Сумма', column.amountKey!)}</button>
-                      <button type="button" className="whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 font-medium" onClick={() => choose(column.key, true)}>{sortFace('шт', column.key)}</button>
+                    <span className="w-full whitespace-normal text-center">{column.label}</span>
+                    <span className="flex max-w-full items-center overflow-hidden rounded border border-slate-200">
+                      <button type="button" className="min-w-0 whitespace-normal px-1.5 py-0.5 font-medium" onClick={() => choose(column.amountKey!, true)}>{sortFace('Сумма', column.amountKey!)}</button>
+                      <button type="button" className="min-w-0 whitespace-normal border-l border-slate-200 px-1.5 py-0.5 font-medium" onClick={() => choose(column.key, true)}>{sortFace('шт', column.key)}</button>
                     </span>
                   </div>
                 ) : column.kind === 'legs' && column.amountKey ? (
-                  <div className="flex flex-col items-center gap-1 px-3 py-2">
-                    <span className="whitespace-nowrap">{column.label}</span>
-                    <span className="inline-flex shrink-0 items-center overflow-hidden rounded border border-slate-200">
-                      <button type="button" className="whitespace-nowrap px-1.5 py-0.5 font-medium" onClick={() => choose(column.amountKey!, true)}>{sortFace('От клиента', column.amountKey!)}</button>
-                      <button type="button" className="whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 font-medium" onClick={() => choose(column.key, true)}>{sortFace('До клиента', column.key)}</button>
+                  <div className="flex w-full min-w-0 flex-col items-center gap-1 px-3 py-2">
+                    <span className="w-full whitespace-normal text-center">{column.label}</span>
+                    <span className="flex max-w-full items-center overflow-hidden rounded border border-slate-200">
+                      <button type="button" className="min-w-0 whitespace-normal px-1.5 py-0.5 font-medium" onClick={() => choose(column.amountKey!, true)}>{sortFace('От клиента', column.amountKey!)}</button>
+                      <button type="button" className="min-w-0 whitespace-normal border-l border-slate-200 px-1.5 py-0.5 font-medium" onClick={() => choose(column.key, true)}>{sortFace('До клиента', column.key)}</button>
                     </span>
                   </div>
                 ) : column.kind === 'share' && column.rateKey ? (
-                  <div className="flex flex-col items-center gap-1 px-3 py-2">
-                    <span className="whitespace-nowrap">{column.label}</span>
-                    <span className="inline-flex shrink-0 items-center overflow-hidden rounded border border-slate-200">
-                      <button type="button" className="whitespace-nowrap px-1.5 py-0.5 font-medium" onClick={() => choose(column.key, true)}>{sortFace('Сумма', column.key)}</button>
-                      <button type="button" className="whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 font-medium" onClick={() => choose(column.rateKey!, true)}>{sortFace('%', column.rateKey!)}</button>
+                  <div className="flex w-full min-w-0 flex-col items-center gap-1 px-3 py-2">
+                    <span className="w-full whitespace-normal text-center">{column.label}</span>
+                    <span className="flex max-w-full items-center overflow-hidden rounded border border-slate-200">
+                      <button type="button" className="min-w-0 whitespace-normal px-1.5 py-0.5 font-medium" onClick={() => choose(column.key, true)}>{sortFace('Сумма', column.key)}</button>
+                      <button type="button" className="min-w-0 whitespace-normal border-l border-slate-200 px-1.5 py-0.5 font-medium" onClick={() => choose(column.rateKey!, true)}>{sortFace('%', column.rateKey!)}</button>
                     </span>
                   </div>
                 ) : column.key === 'ad_summary_cents' && adMerged ? (
-                  <div className="flex flex-col items-center gap-1 px-3 py-2">
-                    <span className="whitespace-nowrap">Рекламный расход</span>
-                    <span className="inline-flex shrink-0 items-center overflow-hidden rounded border border-slate-200">
-                      <button type="button" className={`whitespace-nowrap px-1.5 py-0.5 font-medium ${adSource === 'summary' ? 'bg-slate-100' : ''}`} onClick={() => setAdSource('summary')}>Сводка</button>
-                      <button type="button" className={`whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 font-medium ${adSource === 'cabinet' ? 'bg-slate-100' : ''}`} onClick={() => setAdSource('cabinet')}>Кабинеты</button>
+                  <div className="flex w-full min-w-0 flex-col items-center gap-1 px-3 py-2">
+                    <span className="w-full whitespace-normal text-center">Рекламный расход</span>
+                    <span className="inline-flex max-w-full items-center gap-1">
+                      {adSort('ad_summary_cents', 'Сортировать сводку')}
+                      <span className="flex max-w-full items-center overflow-hidden rounded border border-slate-200">
+                        <button type="button" className={`min-w-0 whitespace-normal px-1.5 py-0.5 font-medium ${adSource === 'summary' ? 'bg-slate-100' : ''}`} onClick={() => setAdSource('summary')}>Сводка</button>
+                        <button type="button" className={`min-w-0 whitespace-normal border-l border-slate-200 px-1.5 py-0.5 font-medium ${adSource === 'cabinet' ? 'bg-slate-100' : ''}`} onClick={() => setAdSource('cabinet')}>Кабинеты</button>
+                      </span>
+                      {adSort('ad_cents', 'Сортировать кабинеты')}
                     </span>
                   </div>
                 ) : (
-                  <button type="button" className="block w-full px-3 py-2 text-center font-medium" onClick={() => choose(column.key, true)}>{column.label}{mark(column.key)}</button>
+                  <button type="button" className="block w-full min-w-0 whitespace-normal px-3 py-2 text-center font-medium" onClick={() => choose(column.key, true)}>{column.label}{mark(column.key)}</button>
                 )}
               </th>
-            ))
-            })()}
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -337,13 +348,15 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
               )}
               {withSize && !hide.has('tech_size') && <td className={`py-1.5 text-center ${grid(!hide.has('article') ? false : true)} ${pin('tech_size')}`}><div className="flex justify-center">{row.tech_size || '—'}</div></td>}
               {withSize && !hide.has('barcode') && <td className={`py-1.5 text-center ${grid(hide.has('article') && hide.has('tech_size'))} ${pin('barcode')}`}><div className="flex justify-center">{row.barcode || '—'}</div></td>}
-              {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
+              {groupColumns.map((column, index) => (
                 column.kind === 'pair' && column.amountKey ? (
                   <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{pairBox(row[column.amountKey] as string | null, row[column.key] as string | null, column.key, splitWidths[`row:${column.key}`])}</div></td>
                 ) : column.kind === 'legs' && column.amountKey ? (
                   <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{legsBox(row[column.amountKey] as string | null, row[column.key] as string | null, row.logistics_from_qty ?? null, row.logistics_to_qty ?? null, column.key, splitWidths[`row:${column.key}`])}</div></td>
                 ) : column.kind === 'share' ? (
                   <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{shareBox(row[column.key] as string | null, row.retail_cents ?? null, column.key, splitWidths[`row:${column.key}`])}</div></td>
+                ) : column.key === 'ad_summary_cents' && adMerged ? (
+                  <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{splitBox(money(row.ad_summary_cents, currency), money(row.ad_cents, currency), 'ad_summary_cents', splitWidths['row:ad_summary_cents'])}</div></td>
                 ) : (
                   <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${grid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{show(row, column)}</div></td>
                 )
@@ -366,13 +379,15 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                 </td>
               ))
             })()}
-            {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
+            {groupColumns.map((column, index) => (
               column.kind === 'pair' && column.amountKey ? (
                 <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{pairBox(add(lines, column.amountKey), add(lines, column.key), column.key, splitWidths[`foot:${column.key}`])}</div></td>
               ) : column.kind === 'legs' && column.amountKey ? (
                 <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{legsBox(add(lines, column.amountKey), add(lines, column.key), add(lines, 'logistics_from_qty'), add(lines, 'logistics_to_qty'), column.key, splitWidths[`foot:${column.key}`])}</div></td>
               ) : column.kind === 'share' ? (
                 <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{shareBox(add(lines, column.key), add(lines, 'retail_cents'), column.key, splitWidths[`foot:${column.key}`])}</div></td>
+              ) : column.key === 'ad_summary_cents' && adMerged ? (
+                <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{splitBox(money(addKnown(lines, 'ad_summary_cents'), currency), money(addKnown(lines, 'ad_cents'), currency), 'ad_summary_cents', splitWidths['foot:ad_summary_cents'])}</div></td>
               ) : (
                 <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${grid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{showTotal(column)}</div></td>
               )
