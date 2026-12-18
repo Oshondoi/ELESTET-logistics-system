@@ -177,104 +177,37 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
   const sold = add(lines, 'sold_qty')
   const deliveries = add(lines, 'delivery_qty')
   const buyout = BigInt(deliveries) === 0n ? null : ((BigInt(sold) * 100n) / BigInt(deliveries)).toString()
-  const probe = useRef<HTMLSpanElement>(null)
-  const [measured, setMeasured] = useState<Record<string, number>>({})
-  const rowTexts: string[] = []
-  const footTexts: string[] = []
-  const remember = (bucket: string[], text: string) => {
-    bucket.push(text)
-    return text
-  }
-  type SplitSize = { amount: number; count: number; piece: number; pieceTo: number }
-  const rowSizes = new Map<string, SplitSize>()
-  const footSizes = new Map<string, SplitSize>()
-  const widthOf = (weight: '400' | '500', text: string) => measured[`${weight}\0${text}`] ?? 0
-  const widestOf = (weight: '400' | '500', texts: string[]) => texts.reduce((max, text) => Math.max(max, widthOf(weight, text)), 0)
-  for (const column of GROUP_HEAD) {
-    if (hide.has(column.key)) continue
-    if (column.kind === 'pair' && column.amountKey) {
-      const amounts = lines.map((row) => remember(rowTexts, money(row[column.amountKey] as string | null, currency)))
-      const counts = lines.map((row) => remember(rowTexts, `${qty(row[column.key] as string | null)} шт`))
-      const footAmount = remember(footTexts, money(add(lines, column.amountKey), currency))
-      const footCount = remember(footTexts, `${qty(add(lines, column.key))} шт`)
-      rowSizes.set(column.key, { amount: widestOf('400', amounts), count: widestOf('400', counts), piece: 0, pieceTo: 0 })
-      footSizes.set(column.key, { amount: widthOf('500', footAmount), count: widthOf('500', footCount), piece: 0, pieceTo: 0 })
-    }
-    if (column.kind === 'legs' && column.amountKey) {
-      const froms = lines.map((row) => remember(rowTexts, money(row[column.amountKey] as string | null, currency)))
-      const tos = lines.map((row) => remember(rowTexts, money(row[column.key] as string | null, currency)))
-      const fromQty = lines.map((row) => remember(rowTexts, `${qty(row.logistics_from_qty)} шт`))
-      const toQty = lines.map((row) => remember(rowTexts, `${qty(row.logistics_to_qty)} шт`))
-      const footFrom = remember(footTexts, money(add(lines, column.amountKey), currency))
-      const footTo = remember(footTexts, money(add(lines, column.key), currency))
-      const footFromQty = remember(footTexts, `${qty(add(lines, 'logistics_from_qty'))} шт`)
-      const footToQty = remember(footTexts, `${qty(add(lines, 'logistics_to_qty'))} шт`)
-      rowSizes.set(column.key, { amount: widestOf('400', froms), count: widestOf('400', tos), piece: widestOf('400', fromQty), pieceTo: widestOf('400', toQty) })
-      footSizes.set(column.key, { amount: widthOf('500', footFrom), count: widthOf('500', footTo), piece: widthOf('500', footFromQty), pieceTo: widthOf('500', footToQty) })
-    }
-    if (column.kind === 'share') {
-      const totalAmount = add(lines, column.key)
-      const totalBase = add(lines, 'retail_cents')
-      const amounts = lines.map((row) => remember(rowTexts, money(row[column.key] as string | null, currency)))
-      const rates = lines.map((row) => remember(rowTexts, shareParts(row[column.key] as string | null, row.retail_cents).percent))
-      const footAmount = remember(footTexts, money(totalAmount, currency))
-      const footRate = remember(footTexts, shareParts(totalAmount, totalBase).percent)
-      rowSizes.set(column.key, { amount: widestOf('400', amounts), count: widestOf('400', rates), piece: 0, pieceTo: 0 })
-      footSizes.set(column.key, { amount: widthOf('500', footAmount), count: widthOf('500', footRate), piece: 0, pieceTo: 0 })
-    }
-  }
-  const rowTextsRef = useRef(rowTexts)
-  const footTextsRef = useRef(footTexts)
-  rowTextsRef.current = rowTexts
-  footTextsRef.current = footTexts
-  const measureKey = `${rowTexts.join('\n')}\u0001${footTexts.join('\n')}`
+  const tableRef = useRef<HTMLTableElement>(null)
+  const [splitWidths, setSplitWidths] = useState<Record<string, { l: number; r: number }>>({})
+  const measureKey = `${currency}\n${lines.map((row) => [row.nm_id, row.barcode, row.tech_size, row.sold_amount_cents, row.sold_qty, row.return_amount_cents, row.return_qty, row.retail_cents, row.net_qty, row.for_pay_cents, row.acquiring_cents, row.logistics_from_cents, row.logistics_to_cents, row.logistics_from_qty, row.logistics_to_qty].join('\t')).join('\n')}`
   useLayoutEffect(() => {
-    const el = probe.current
-    if (!el) return
-    const next: Record<string, number> = {}
-    const take = (weight: '400' | '500', texts: string[]) => {
-      el.style.fontWeight = weight
-      for (const text of texts) {
-        const id = `${weight}\0${text}`
-        if (id in next) continue
-        el.textContent = text
-        next[id] = el.scrollWidth
-      }
-    }
-    take('400', rowTextsRef.current)
-    take('500', footTextsRef.current)
-    setMeasured((prev) => {
-      const keys = Object.keys(next)
-      if (keys.length === Object.keys(prev).length && keys.every((key) => prev[key] === next[key])) return prev
-      return next
-    })
-    let cancelled = false
-    void document.fonts?.ready.then(() => {
-      if (cancelled) return
-      const again: Record<string, number> = {}
-      const retake = (weight: '400' | '500', texts: string[]) => {
-        el.style.fontWeight = weight
-        for (const text of texts) {
-          const id = `${weight}\0${text}`
-          if (id in again) continue
-          el.textContent = text
-          again[id] = el.scrollWidth
-        }
-      }
-      retake('400', rowTextsRef.current)
-      retake('500', footTextsRef.current)
-      setMeasured((prev) => {
-        const keys = Object.keys(again)
-        if (keys.length === Object.keys(prev).length && keys.every((key) => prev[key] === again[key])) return prev
-        return again
+    const table = tableRef.current
+    if (!table) return
+    const read = () => {
+      const next: Record<string, { l: number; r: number }> = {}
+      table.querySelectorAll<HTMLElement>('[data-split]').forEach((el) => {
+        const zone = el.closest('tfoot') ? 'foot' : 'row'
+        const id = `${zone}:${el.dataset.split}`
+        const side = el.dataset.side === 'r' ? 'r' : 'l'
+        const box = next[id] ?? { l: 0, r: 0 }
+        box[side] = Math.max(box[side], el.scrollWidth + el.offsetWidth - el.clientWidth)
+        next[id] = box
       })
-    })
+      setSplitWidths((prev) => {
+        const keys = Object.keys(next)
+        if (keys.length === Object.keys(prev).length && keys.every((key) => prev[key]?.l === next[key].l && prev[key]?.r === next[key].r)) return prev
+        return next
+      })
+    }
+    read()
+    let cancelled = false
+    void document.fonts?.ready.then(() => { if (!cancelled) read() })
     return () => { cancelled = true }
   }, [measureKey])
-  const splitBox = (left: string, right: string, size: { amount: number; count: number }) => (
-    <span className="inline-flex w-max shrink-0 items-stretch rounded border border-slate-200 align-middle tabular-nums">
-      <span className="box-content w-max shrink-0 whitespace-nowrap px-1.5 py-0.5 text-right" style={size.amount > 0 ? { width: size.amount } : undefined}>{left}</span>
-      <span className="box-content w-max shrink-0 whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 text-right" style={size.count > 0 ? { width: size.count } : undefined}>{right}</span>
+  const splitBox = (left: string, right: string, id: string, widths?: { l: number; r: number }) => (
+    <span className="mx-auto flex w-max shrink-0 items-stretch rounded border border-slate-200 align-middle tabular-nums">
+      <span data-split={id} data-side="l" className="box-border shrink-0 whitespace-nowrap px-1.5 py-0.5 text-center" style={widths && widths.l > 0 ? { width: widths.l } : undefined}>{left}</span>
+      <span data-split={id} data-side="r" className="box-border shrink-0 whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 text-center" style={widths && widths.r > 0 ? { width: widths.r } : undefined}>{right}</span>
     </span>
   )
   const sortFace = (label: string, key: keyof FinanceSheetRow) => (
@@ -283,12 +216,12 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
       <span className="inline-block w-4 shrink-0 text-center">{sort.key === key ? (sort.dir === 'desc' ? '↓' : '↑') : ''}</span>
     </span>
   )
-  const pairBox = (amount: string | null, count: string | null, size: { amount: number; count: number }) => splitBox(money(amount, currency), `${qty(count)} шт`, size)
-  const shareBox = (amount: string | null, base: string | null, size: { amount: number; count: number }) => splitBox(money(amount, currency), shareParts(amount, base).percent, size)
-  const legsBox = (from: string | null, to: string | null, fromQty: string | null, toQty: string | null, size: SplitSize) => (
-    <span className="inline-flex flex-col items-center gap-1">
-      {splitBox(money(from, currency), money(to, currency), size)}
-      {splitBox(`${qty(fromQty)} шт`, `${qty(toQty)} шт`, { amount: size.piece, count: size.pieceTo })}
+  const pairBox = (amount: string | null, count: string | null, id: string, widths?: { l: number; r: number }) => splitBox(money(amount, currency), `${qty(count)} шт`, id, widths)
+  const shareBox = (amount: string | null, base: string | null, id: string, widths?: { l: number; r: number }) => splitBox(money(amount, currency), shareParts(amount, base).percent, id, widths)
+  const legsBox = (from: string | null, to: string | null, fromQty: string | null, toQty: string | null, id: string, widths?: { l: number; r: number }) => (
+    <span className="mx-auto flex w-max shrink-0 flex-col items-stretch gap-1">
+      {splitBox(money(from, currency), money(to, currency), id, widths)}
+      {splitBox(`${qty(fromQty)} шт`, `${qty(toQty)} шт`, id, widths)}
     </span>
   )
   const show = (row: FinanceSheetRow, column: (typeof GROUP_HEAD)[number]) => {
@@ -309,8 +242,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
   }
   return (
     <div className="mt-3 min-h-0 flex-1 overflow-auto">
-      <span ref={probe} className="pointer-events-none fixed whitespace-nowrap text-sm tabular-nums" style={{ visibility: 'hidden', left: -10000, top: 0, width: 'max-content' }} aria-hidden />
-      <table className="w-max min-w-full border-separate border-spacing-0 text-left text-sm">
+      <table ref={tableRef} className="w-max min-w-full border-separate border-spacing-0 text-left text-sm">
         <thead className="sticky top-0 z-20 bg-white text-slate-500">
           <tr>
             {TEXT_HEAD.filter((column) => (column.show === 'always' || withSize) && !hide.has(column.key)).length === 0 && <th className={`bg-white py-2 ${grid(true, true)}`} />}
@@ -375,7 +307,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
             <tr key={`${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}`} className="text-slate-700">
               {!hide.has('article') && (
                 <td className={`py-1.5 ${grid(true)} ${pin('article')}`}>
-                  <div className="flex items-center gap-2">
+                  <div className="flex w-full items-center justify-center gap-2">
                     <PhotoThumb url={photos[row.nm_id ?? ''] ?? null} className="h-[60px] w-[45px] shrink-0 rounded-md" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1 whitespace-nowrap">
@@ -403,17 +335,17 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                   </div>
                 </td>
               )}
-              {withSize && !hide.has('tech_size') && <td className={`py-1.5 ${grid(!hide.has('article') ? false : true)} ${pin('tech_size')}`}>{row.tech_size || '—'}</td>}
-              {withSize && !hide.has('barcode') && <td className={`py-1.5 ${grid(hide.has('article') && hide.has('tech_size'))} ${pin('barcode')}`}>{row.barcode || '—'}</td>}
+              {withSize && !hide.has('tech_size') && <td className={`py-1.5 text-center ${grid(!hide.has('article') ? false : true)} ${pin('tech_size')}`}><div className="flex justify-center">{row.tech_size || '—'}</div></td>}
+              {withSize && !hide.has('barcode') && <td className={`py-1.5 text-center ${grid(hide.has('article') && hide.has('tech_size'))} ${pin('barcode')}`}><div className="flex justify-center">{row.barcode || '—'}</div></td>}
               {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
                 column.kind === 'pair' && column.amountKey ? (
-                  <td key={column.key} className={`py-1.5 text-right whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}>{pairBox(row[column.amountKey] as string | null, row[column.key] as string | null, rowSizes.get(column.key)!)}</td>
+                  <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{pairBox(row[column.amountKey] as string | null, row[column.key] as string | null, column.key, splitWidths[`row:${column.key}`])}</div></td>
                 ) : column.kind === 'legs' && column.amountKey ? (
-                  <td key={column.key} className={`py-1.5 text-right whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}>{legsBox(row[column.amountKey] as string | null, row[column.key] as string | null, row.logistics_from_qty ?? null, row.logistics_to_qty ?? null, rowSizes.get(column.key)!)}</td>
+                  <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{legsBox(row[column.amountKey] as string | null, row[column.key] as string | null, row.logistics_from_qty ?? null, row.logistics_to_qty ?? null, column.key, splitWidths[`row:${column.key}`])}</div></td>
                 ) : column.kind === 'share' ? (
-                  <td key={column.key} className={`py-1.5 text-right whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}>{shareBox(row[column.key] as string | null, row.retail_cents, rowSizes.get(column.key)!)}</td>
+                  <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{shareBox(row[column.key] as string | null, row.retail_cents ?? null, column.key, splitWidths[`row:${column.key}`])}</div></td>
                 ) : (
-                  <td key={column.key} className={`py-1.5 text-right whitespace-nowrap ${grid(textColumns.length === 0 && index === 0)}`}>{show(row, column)}</td>
+                  <td key={column.key} className={`py-1.5 text-center whitespace-nowrap ${grid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{show(row, column)}</div></td>
                 )
               ))}
             </tr>
@@ -428,17 +360,17 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                 withSize && !hide.has('barcode') ? 'barcode' : '',
               ].filter(Boolean)
               const cells = lead.length ? lead : ['total']
-              return cells.map((id, index) => <td key={id} className={`bg-white py-1.5 border-t ${grid(index === 0)} ${index === 0 && firstText ? pin(firstText) : ''}`}>{index === 0 ? 'Итого' : ''}</td>)
+              return cells.map((id, index) => <td key={id} className={`bg-white py-1.5 text-center border-t ${grid(index === 0)} ${index === 0 && firstText ? pin(firstText) : ''}`}><div className="flex justify-center">{index === 0 ? 'Итого' : ''}</div></td>)
             })()}
             {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
               column.kind === 'pair' && column.amountKey ? (
-                <td key={column.key} className={`bg-white py-1.5 text-right whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}>{pairBox(add(lines, column.amountKey), add(lines, column.key), footSizes.get(column.key)!)}</td>
+                <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{pairBox(add(lines, column.amountKey), add(lines, column.key), column.key, splitWidths[`foot:${column.key}`])}</div></td>
               ) : column.kind === 'legs' && column.amountKey ? (
-                <td key={column.key} className={`bg-white py-1.5 text-right whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}>{legsBox(add(lines, column.amountKey), add(lines, column.key), add(lines, 'logistics_from_qty'), add(lines, 'logistics_to_qty'), footSizes.get(column.key)!)}</td>
+                <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{legsBox(add(lines, column.amountKey), add(lines, column.key), add(lines, 'logistics_from_qty'), add(lines, 'logistics_to_qty'), column.key, splitWidths[`foot:${column.key}`])}</div></td>
               ) : column.kind === 'share' ? (
-                <td key={column.key} className={`bg-white py-1.5 text-right whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}>{shareBox(add(lines, column.key), add(lines, 'retail_cents'), footSizes.get(column.key)!)}</td>
+                <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{shareBox(add(lines, column.key), add(lines, 'retail_cents'), column.key, splitWidths[`foot:${column.key}`])}</div></td>
               ) : (
-                <td key={column.key} className={`bg-white py-1.5 text-right whitespace-nowrap border-t ${grid(textColumns.length === 0 && index === 0)}`}>{showTotal(column)}</td>
+                <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${grid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{showTotal(column)}</div></td>
               )
             ))}
           </tr>
