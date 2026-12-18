@@ -290,7 +290,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                           <span>{column.label}</span>
                           <span className="group/info relative inline-flex shrink-0">
                             <span className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-slate-800 font-serif text-[11px] italic leading-none text-white">i</span>
-                            <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 hidden whitespace-nowrap rounded border border-slate-200 bg-white px-2 py-1 text-sm font-bold leading-5 text-slate-600 shadow-sm group-hover/info:block">Формула: Выкуп - Возврат = Итого продаж</span>
+                            <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 hidden whitespace-nowrap rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-sm group-hover/info:block">Формула:<br />Выкуп - Возврат = Итого продаж</span>
                           </span>
                         </span>
                       ) : column.label}
@@ -762,10 +762,7 @@ const SheetInfo = ({ text }: { text: string }) => {
 
 const CompensationInfo = ({ row, currency }: { row: FinanceSheetRow; currency: string }) => {
   const text = compensationText(row, currency)
-  const lines = Array.isArray(row.sale_lines) ? row.sale_lines : []
-  const total = lines.reduce((sum, line) => {
-    try { return sum + BigInt(String(line.price ?? '0')) } catch { return sum }
-  }, 0n)
+  const lines = Array.isArray(row.compensation_lines) ? row.compensation_lines : []
   const anchor = useRef<HTMLSpanElement>(null)
   const pop = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -804,19 +801,21 @@ const CompensationInfo = ({ row, currency }: { row: FinanceSheetRow; currency: s
           {text.split('\n').map((line, index) => <span key={index} className="block whitespace-nowrap">{line || '\u00a0'}</span>)}
           {lines.length > 0 && (
             <div className="mt-2">
-              <div className="whitespace-nowrap">Продажа без вычета СПП: {money(total.toString(), currency)}.</div>
+              <div className="whitespace-nowrap">Сумма добровольной компенсации: {money(row.compensation_cents, currency)}</div>
               <table className="mt-1 w-full min-w-36 border-collapse">
                 <thead>
                   <tr className="text-slate-500">
                     <th className="border-b border-slate-200 py-0.5 pr-2 text-left font-medium">Размер</th>
-                    <th className="border-b border-slate-200 py-0.5 text-right font-medium">Цена</th>
+                    <th className="border-b border-slate-200 py-0.5 pr-2 text-right font-medium">Штук</th>
+                    <th className="border-b border-slate-200 py-0.5 text-right font-medium">Сумма</th>
                   </tr>
                 </thead>
                 <tbody>
                   {lines.map((line, index) => (
-                    <tr key={`${line.size ?? ''}-${line.price ?? ''}-${index}`}>
+                    <tr key={`${line.size ?? ''}-${line.cents ?? ''}-${index}`}>
                       <td className="py-0.5 pr-2 text-left">{line.size || '—'}</td>
-                      <td className="py-0.5 text-right tabular-nums">{money(String(line.price ?? '0'), '')}</td>
+                      <td className="py-0.5 pr-2 text-right tabular-nums">{qty(String(line.qty ?? '0'))}</td>
+                      <td className="py-0.5 text-right tabular-nums">{money(String(line.cents ?? '0'), '')}</td>
                     </tr>
                   ))}
                 </tbody>

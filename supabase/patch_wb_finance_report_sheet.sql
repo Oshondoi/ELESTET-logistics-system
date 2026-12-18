@@ -196,6 +196,14 @@ begin
       coalesce(sum(compensation_qty), 0) as compensation_qty,
       coalesce(sum(compensation_cents), 0) as compensation_cents,
       coalesce(
+        jsonb_agg(jsonb_build_object(
+          'size', nullif(btrim(tech_size), ''),
+          'qty', compensation_qty,
+          'cents', compensation_cents
+        )) filter (where compensation_qty > 0),
+        '[]'::jsonb
+      ) as compensation_raw,
+      coalesce(
         jsonb_agg(
           jsonb_build_object('size', sale_line->>'size', 'price', sale_line->>'price')
           order by sale_line->>'sale_dt', sale_line->>'rrd_id'
@@ -221,6 +229,26 @@ begin
       case when p_sheet = 'barcode' then coalesce(barcode, '') else nm_id end,
       nm_id,
       case when p_sheet = 'barcode' then barcode else null end
+  ),
+  with_lines as (
+    select
+      grouped.*,
+      (
+        select coalesce(jsonb_agg(jsonb_build_object(
+          'size', nullif(item.size, ''),
+          'qty', item.qty::bigint::text,
+          'cents', item.cents::bigint::text
+        ) order by item.size nulls last), '[]'::jsonb)
+        from (
+          select
+            line->>'size' as size,
+            sum((line->>'qty')::numeric) as qty,
+            sum((line->>'cents')::numeric) as cents
+          from jsonb_array_elements(grouped.compensation_raw) line
+          group by line->>'size'
+        ) item
+      ) as compensation_lines
+    from grouped
   )
   select coalesce(jsonb_agg(jsonb_build_object(
     'article', article,
@@ -232,6 +260,7 @@ begin
     'return_qty', return_qty::bigint::text,
     'compensation_qty', compensation_qty::bigint::text,
     'compensation_cents', compensation_cents::bigint::text,
+    'compensation_lines', compensation_lines,
     'sale_lines', sale_lines,
     'sold_amount_cents', sold_amount_cents::bigint::text,
     'return_amount_cents', return_amount_cents::bigint::text,
@@ -263,7 +292,7 @@ begin
     end
   ) order by article, tech_size, barcode), '[]'::jsonb)
   into result
-  from grouped;
+  from with_lines;
 
   return result;
 end;

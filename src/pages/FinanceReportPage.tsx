@@ -25,6 +25,7 @@ import {
   financeReportSheet,
   financeSaveReportAds,
   financeSavedAdReports,
+  financeReportList,
   financeReportStatus,
   type FinanceDocumentCheck,
   type FinanceStorageDay,
@@ -222,6 +223,8 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [dateTo, setDateTo] = useState('2026-12-13')
   const [checks, setChecks] = useState<FinanceDocumentCheck[]>([])
   const [pickedId, setPickedId] = useState('')
+  const [openedCheck, setOpenedCheck] = useState<FinanceDocumentCheck | null>(null)
+  const checkedCache = useRef<Record<string, FinanceDocumentCheck>>({})
   const [costScope, setCostScope] = useState<'all' | 'report' | null>(null)
   const [reportView, setReportView] = useState<ReportView>(place.view)
   const [hiddenColumns, setHiddenColumns] = useState<HiddenColumns>(readColumns)
@@ -250,9 +253,31 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [busy, setBusy] = useState(false)
   const detailScope = `${storeId}:${pickedId}`
   const [detailScopeSeen, setDetailScopeSeen] = useState(detailScope)
+  const sheetCache = useRef<Record<string, { rows: FinanceSheetRow[]; total: number }>>({})
+  const sheetEpoch = useRef<Record<string, number>>({})
+  const [profitTick, setProfitTick] = useState(0)
   if (detailScope !== detailScopeSeen) {
     setDetailScopeSeen(detailScope)
     setDetailPage(1)
+  }
+  const sheetCacheKey = reportView === 'summary' || !storeId || !pickedId
+    ? ''
+    : `${storeId}:${pickedId}:${reportView}:${reportView === 'detail' ? detailPage : 1}`
+  const sheetKeyRef = useRef(sheetCacheKey)
+  sheetKeyRef.current = sheetCacheKey
+  const [paintedSheet, setPaintedSheet] = useState('')
+  if (sheetCacheKey && sheetCacheKey !== paintedSheet) {
+    const cached = sheetCache.current[sheetCacheKey]
+    setPaintedSheet(sheetCacheKey)
+    setSheetError('')
+    if (cached) {
+      setSheetRows(cached.rows)
+      setDetailTotal(cached.total)
+      setSheetLoading(false)
+    } else {
+      setSheetRows([])
+      setSheetLoading(true)
+    }
   }
 
   useEffect(() => {
@@ -293,17 +318,35 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   }, [accountId, list])
 
   useEffect(() => {
-    if (!accountId || !storeId || (reportId && !/^\d+$/.test(reportId))) return
+    if (!storeId || (reportId && !/^\d+$/.test(reportId))) return
     let cancelled = false
-    financeReportStatus(accountId, storeId, reportId, dateFrom, dateTo)
-      .then((result) => {
-        if (cancelled) return
-        const found = (result.checks ?? (result.check ? [result.check] : [])).filter((item) => item.found)
-        setChecks(found)
-      })
+    financeReportList(storeId, reportId, dateFrom, dateTo)
+      .then((items) => { if (!cancelled) setChecks(items) })
       .catch(() => { if (!cancelled) setChecks([]) })
     return () => { cancelled = true }
-  }, [accountId, storeId, reportId, dateFrom, dateTo])
+  }, [storeId, reportId, dateFrom, dateTo])
+
+  useEffect(() => {
+    if (!accountId || !storeId || !pickedId || !dateFrom || !dateTo) return
+    const key = `${storeId}:${pickedId}`
+    const cached = checkedCache.current[key]
+    if (cached?.header && cached.detail && cached.diff) {
+      setOpenedCheck(cached)
+      return
+    }
+    let cancelled = false
+    financeReportStatus(accountId, storeId, pickedId, dateFrom, dateTo)
+      .then((result) => {
+        if (cancelled) return
+        const found = (result.checks ?? (result.check ? [result.check] : [])).filter((item) => item.found && item.header && item.detail && item.diff)
+        const one = found.find((item) => item.report_id === pickedId) ?? found[0]
+        if (!one?.report_id) return
+        checkedCache.current[key] = one
+        setOpenedCheck(one)
+      })
+      .catch(() => { if (!cancelled) setOpenedCheck((current) => current?.report_id === pickedId ? null : current) })
+    return () => { cancelled = true }
+  }, [accountId, storeId, pickedId, dateFrom, dateTo])
 
   useEffect(() => {
     setPickedId((current) => {
@@ -326,7 +369,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       setProfitCost({ reportId: pickedId, cost: String(data.cost_cents ?? '0'), missing: String(data.missing_qty ?? '0') })
     })
     return () => { cancelled = true }
-  }, [storeId, pickedId, costScope])
+  }, [storeId, pickedId, profitTick])
 
   useEffect(() => {
     if (!storeId) {
@@ -341,28 +384,32 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   }, [storeId])
 
   useEffect(() => {
-    if (reportView === 'summary' || !storeId || !pickedId) {
-      setSheetRows([])
-      setSheetError('')
-      return
-    }
+    if (!sheetCacheKey || reportView === 'summary' || !storeId || !pickedId) return
+    if (sheetCache.current[sheetCacheKey]) return
+    const epoch = sheetEpoch.current[sheetCacheKey] ?? 0
     let cancelled = false
     setSheetLoading(true)
-    setSheetError('')
     const request = reportView === 'detail'
       ? financeReportDetail(storeId, pickedId, (detailPage - 1) * DETAIL_PAGE_SIZE).then((page) => {
-        if (cancelled) return
+        if (cancelled || (sheetEpoch.current[sheetCacheKey] ?? 0) !== epoch) return
+        sheetCache.current[sheetCacheKey] = { rows: page.rows, total: page.total }
         setSheetRows(page.rows)
         setDetailTotal(page.total)
       })
       : financeReportSheet(storeId, pickedId, reportView).then((rows) => {
-        if (!cancelled) setSheetRows(rows)
+        if (cancelled || (sheetEpoch.current[sheetCacheKey] ?? 0) !== epoch) return
+        sheetCache.current[sheetCacheKey] = { rows, total: 0 }
+        setSheetRows(rows)
       })
     request
-      .catch((error: unknown) => { if (!cancelled) setSheetError(error instanceof Error ? error.message : 'Не удалось собрать вид отчёта') })
-      .finally(() => { if (!cancelled) setSheetLoading(false) })
+      .catch((error: unknown) => {
+        if (!cancelled && (sheetEpoch.current[sheetCacheKey] ?? 0) === epoch) setSheetError(error instanceof Error ? error.message : 'Не удалось собрать вид отчёта')
+      })
+      .finally(() => {
+        if (!cancelled && (sheetEpoch.current[sheetCacheKey] ?? 0) === epoch) setSheetLoading(false)
+      })
     return () => { cancelled = true }
-  }, [reportView, storeId, pickedId, costScope, detailPage])
+  }, [sheetCacheKey, reportView, storeId, pickedId, detailPage])
 
   useEffect(() => {
     if (reportView === 'detail' || !storeId || !pickedId) return
@@ -385,8 +432,12 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     return () => { cancelled = true }
   }, [storeId])
 
+  const pickedPeriod = checks.find((item) => item.report_id === pickedId)
+  const pickedFrom = pickedPeriod?.period_from ?? ''
+  const pickedTo = pickedPeriod?.period_to ?? ''
+
   useEffect(() => {
-    if ((reportView !== 'article' && reportView !== 'barcode') || !storeId || !pickedId) return
+    if (!storeId || !pickedId || !pickedFrom || !pickedTo) return
     let cancelled = false
     setAdByNm(null)
     setSummaryByNm(null)
@@ -405,14 +456,11 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       .catch((error: unknown) => {
         if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённый рекламный расход не прочитался.')
       })
-    const picked = checks.find((item) => item.report_id === pickedId)
-    if (picked?.period_from && picked.period_to) {
-      loadPaidStorage(storeId, picked.period_from, picked.period_to)
-        .then((result) => { if (!cancelled && result) setStorageWeights(result) })
-        .catch((error: unknown) => {
-          if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённое хранение не прочиталось.')
-        })
-    }
+    loadPaidStorage(storeId, pickedFrom, pickedTo)
+      .then((result) => { if (!cancelled && result) setStorageWeights(result) })
+      .catch((error: unknown) => {
+        if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённое хранение не прочиталось.')
+      })
     financeStorageDays(storeId, pickedId)
       .then((days) => { if (!cancelled) setStorageDays(days) })
       .catch((error: unknown) => {
@@ -430,7 +478,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
         if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённая сводка рекламы не прочиталась.')
       })
     return () => { cancelled = true }
-  }, [reportView, storeId, pickedId, checks])
+  }, [storeId, pickedId, pickedFrom, pickedTo])
 
   const saveReportStorage = async (check: FinanceDocumentCheck) => {
     if (!storeId || !check.report_id || !check.period_from || !check.period_to || storageBusyId) return
@@ -521,6 +569,79 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     }
   }
 
+  const writeSheet = (key: string, rows: FinanceSheetRow[], total: number) => {
+    sheetCache.current[key] = { rows, total }
+    if (sheetKeyRef.current !== key) return
+    setSheetRows(rows)
+    setDetailTotal(total)
+    setSheetLoading(false)
+    setSheetError('')
+  }
+
+  const refreshCosts = (reportIds: string[]) => {
+    if (!storeId) return
+    const ids = new Set(reportIds)
+    if (!ids.size) {
+      Object.keys(sheetCache.current).forEach((key) => {
+        if (!key.startsWith(`${storeId}:`)) return
+        const id = key.slice(storeId.length + 1).split(':')[0]
+        if (id) ids.add(id)
+      })
+      if (pickedId) ids.add(pickedId)
+    }
+    ids.forEach((id) => {
+      (['article', 'barcode'] as const).forEach((kind) => {
+        const key = `${storeId}:${id}:${kind}:1`
+        const epoch = (sheetEpoch.current[key] ?? 0) + 1
+        sheetEpoch.current[key] = epoch
+        void financeReportSheet(storeId, id, kind).then((fresh) => {
+          if (sheetEpoch.current[key] !== epoch) return
+          const existing = sheetCache.current[key]
+          const rows = existing ? existing.rows.map((row) => {
+            const updated = fresh.find((item) => item.nm_id === row.nm_id && (item.barcode ?? '') === (row.barcode ?? '') && (item.tech_size ?? '') === (row.tech_size ?? ''))
+            return updated ? { ...row, cost_cents: updated.cost_cents, profit_cents: updated.profit_cents, profit_per_cents: updated.profit_per_cents } : row
+          }) : fresh
+          writeSheet(key, rows, 0)
+        }).catch(() => { if (sheetKeyRef.current === key) setSheetLoading(false) })
+      })
+    })
+    setProfitTick((value) => value + 1)
+  }
+
+  const refreshPulled = (reportIds: string[]) => {
+    if (!storeId) return
+    const keys = new Set<string>()
+    reportIds.forEach((id) => {
+      Object.keys(sheetCache.current).forEach((key) => {
+        if (key.startsWith(`${storeId}:${id}:`)) keys.add(key)
+      })
+      if (sheetKeyRef.current.startsWith(`${storeId}:${id}:`)) keys.add(sheetKeyRef.current)
+    })
+    keys.forEach((key) => {
+      const [id, kind, pageText] = key.slice(storeId.length + 1).split(':')
+      const page = Number(pageText || '1')
+      const epoch = (sheetEpoch.current[key] ?? 0) + 1
+      sheetEpoch.current[key] = epoch
+      const request = kind === 'detail'
+        ? financeReportDetail(storeId, id, (page - 1) * DETAIL_PAGE_SIZE).then((pageResult) => ({ rows: pageResult.rows, total: pageResult.total }))
+        : kind === 'article' || kind === 'barcode'
+          ? financeReportSheet(storeId, id, kind).then((rows) => ({ rows, total: 0 }))
+          : null
+      if (!request) return
+      void request.then((result) => {
+        if (sheetEpoch.current[key] !== epoch) return
+        writeSheet(key, result.rows, result.total)
+      }).catch(() => { if (sheetKeyRef.current === key) setSheetLoading(false) })
+    })
+    setProfitTick((value) => value + 1)
+  }
+
+  const rememberCheck = (item: FinanceDocumentCheck) => {
+    if (!storeId || !item.report_id || !item.header || !item.detail || !item.diff) return
+    checkedCache.current[`${storeId}:${item.report_id}`] = item
+    if (item.report_id === pickedId) setOpenedCheck(item)
+  }
+
   const pull = async () => {
     if (!accountId || !storeId) return
     if (reportId && !/^\d+$/.test(reportId)) {
@@ -529,14 +650,21 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     }
     setBusy(true)
     setMessage(reportId ? 'Забираю шапку отчёта.' : 'Забираю шапки отчётов за период.')
+    const touched: string[] = []
     try {
       let header = await financeReportHeader(accountId, storeId, reportId, dateFrom, dateTo)
       if (header.retry) {
         await wait(header.wait_seconds ?? 65)
         header = await financeReportHeader(accountId, storeId, reportId, dateFrom, dateTo)
       }
-      const foundOf = (result: { checks?: FinanceDocumentCheck[]; check?: FinanceDocumentCheck }) =>
-        (result.checks ?? (result.check ? [result.check] : [])).filter((item) => item.found)
+      const foundOf = (result: { checks?: FinanceDocumentCheck[]; check?: FinanceDocumentCheck }) => {
+        const found = (result.checks ?? (result.check ? [result.check] : [])).filter((item) => item.found)
+        found.forEach((item) => {
+          rememberCheck(item)
+          if (item.report_id) touched.push(item.report_id)
+        })
+        return found
+      }
       if (header.error || !foundOf(header).length) {
         setMessage(header.report_ids?.length ? `${header.error}. В списке: ${header.report_ids.join(', ')}` : (header.error ?? 'Шапка не получена'))
         return
@@ -567,6 +695,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Не удалось забрать отчёт')
     } finally {
+      if (touched.length) refreshPulled([...new Set(touched)])
       setBusy(false)
     }
   }
@@ -657,11 +786,11 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                   <button
                     type="button"
                     onClick={() => setPickedId(check.report_id ?? '')}
-                    className={`min-w-0 flex-1 py-2 text-left text-sm ${active ? 'font-medium text-slate-900' : 'text-slate-600'}`}
+                    className={`min-w-0 flex-1 py-2 text-left ${active ? 'font-medium text-slate-900' : 'text-slate-600'}`}
                   >
-                    <div className="truncate">{check.report_id}</div>
+                    <div className="truncate text-[13px] leading-4">{check.report_id}</div>
                     {periodLabel(check.period_from, check.period_to) && (
-                      <div className="whitespace-nowrap text-[11px] font-bold leading-4 text-slate-900">{periodLabel(check.period_from, check.period_to)}</div>
+                      <div className="whitespace-nowrap text-[9px] font-bold leading-3 text-slate-900">{periodLabel(check.period_from, check.period_to)}</div>
                     )}
                   </button>
                   <button
@@ -689,7 +818,9 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
             })}
           </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-4 pb-3">
-          {checks.filter((check) => check.report_id === pickedId).map((check) => {
+          {checks.filter((check) => check.report_id === pickedId).map((item) => {
+            const ready = openedCheck && openedCheck.report_id === item.report_id && openedCheck.header && openedCheck.detail && openedCheck.diff ? openedCheck : null
+            const check: FinanceDocumentCheck = ready ?? item
             const currency = check.currency || ''
             const diffClear = LINES.every((line) => check.diff?.[line.key] === '0')
             const matched = Boolean(check.rows_complete && check.diff?.bank === '0')
@@ -868,7 +999,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
         )}
         </>}
       </div>
-      <FinanceCostModal open={costScope !== null} scope={costScope ?? 'report'} storeId={storeId} reportId={costScope === 'report' ? pickedId : ''} onClose={() => setCostScope(null)} />
+      <FinanceCostModal open={costScope !== null} scope={costScope ?? 'report'} storeId={storeId} reportId={costScope === 'report' ? pickedId : ''} onClose={() => setCostScope(null)} onSaved={() => refreshCosts(costScope === 'report' && pickedId ? [pickedId] : [])} />
     </div>
   )
 }

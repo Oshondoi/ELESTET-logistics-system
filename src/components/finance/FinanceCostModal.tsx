@@ -42,12 +42,14 @@ export function FinanceCostModal({
   storeId,
   reportId,
   onClose,
+  onSaved,
 }: {
   open: boolean
   scope: 'all' | 'report'
   storeId: string
   reportId: string
   onClose: () => void
+  onSaved?: () => void
 }) {
   const [products, setProducts] = useState<KizWbProduct[]>([])
   const [barcodes, setBarcodes] = useState<Set<string>>(new Set())
@@ -190,6 +192,7 @@ export function FinanceCostModal({
         patches.forEach((patch) => { next[patch.id] = patch.cost_price })
         return next
       })
+      onSaved?.()
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Не удалось сохранить себестоимость')
     } finally {
@@ -218,6 +221,7 @@ export function FinanceCostModal({
       return next
     })
     setSaveError(null)
+    onSaved?.()
   }
 
   return (

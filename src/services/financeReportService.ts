@@ -66,6 +66,50 @@ const invoke = async (body: Record<string, unknown>) => {
 export const financeReportStatus = (accountId: string, storeId: string, reportId: string, dateFrom: string, dateTo: string) =>
   invoke({ action: 'status', account_id: accountId, store_id: storeId, report_id: reportId, date_from: dateFrom, date_to: dateTo })
 
+export const financeReportList = async (storeId: string, reportId: string, dateFrom: string, dateTo: string) => {
+  if (!supabase) throw new Error('База не настроена. Обновите страницу.')
+  const db = supabase as unknown as {
+    from: (table: string) => {
+      select: (columns: string) => {
+        eq: (column: string, value: string) => {
+          range: (from: number, to: number) => Promise<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>
+        }
+      }
+    }
+  }
+  const rows: Record<string, unknown>[] = []
+  for (let from = 0; ; from += 1000) {
+    const page = await db.from('wb_finance_documents').select('report_id, rows_complete, row_count, raw').eq('store_id', storeId).range(from, from + 999)
+    if (page.error) throw new Error(page.error.message)
+    const list = page.data ?? []
+    rows.push(...list)
+    if (list.length < 1000) break
+  }
+  return rows.flatMap((row) => {
+    const raw = row.raw && typeof row.raw === 'object' ? row.raw as Record<string, unknown> : {}
+    const id = String(row.report_id ?? '')
+    const from = String(raw.dateFrom ?? '').slice(0, 10)
+    const to = String(raw.dateTo ?? '').slice(0, 10)
+    if (reportId) {
+      if (id !== reportId) return []
+    } else if (!from || !to || from > dateTo || to < dateFrom) return []
+    const text = (value: unknown) => value == null || value === '' ? null : String(value)
+    return [{
+      found: true,
+      report_id: id,
+      rows_complete: row.rows_complete === true,
+      row_count: Number(row.row_count ?? 0),
+      currency: text(raw.currency),
+      seller: text(raw.sellerFinanceName),
+      period_from: text(raw.dateFrom),
+      period_to: text(raw.dateTo),
+      created: text(raw.createDate),
+      report_type: text(raw.reportType),
+      payment_schedule: text(raw.paymentSchedule),
+    } satisfies FinanceDocumentCheck]
+  })
+}
+
 export const financeReportHeader = (accountId: string, storeId: string, reportId: string, dateFrom: string, dateTo: string) =>
   invoke({ action: 'header', account_id: accountId, store_id: storeId, report_id: reportId, date_from: dateFrom, date_to: dateTo })
 
@@ -79,6 +123,12 @@ export interface FinanceSaleLine {
   price?: string | number | null
 }
 
+export interface FinanceCompensationLine {
+  size?: string | null
+  qty?: string | number | null
+  cents?: string | number | null
+}
+
 export interface FinanceSheetRow {
   article?: string
   title?: string
@@ -89,6 +139,7 @@ export interface FinanceSheetRow {
   return_qty?: string
   compensation_qty?: string
   compensation_cents?: string
+  compensation_lines?: FinanceCompensationLine[] | null
   sale_lines?: FinanceSaleLine[] | null
   net_qty?: string
   retail_cents?: string
