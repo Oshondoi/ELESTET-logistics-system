@@ -55,7 +55,6 @@ export function FinanceCostModal({
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [listOpen, setListOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [costs, setCosts] = useState<Record<string, string>>({})
   const [bySize, setBySize] = useState(false)
@@ -69,7 +68,6 @@ export function FinanceCostModal({
   useEffect(() => {
     if (!open || !storeId) return
     setQuery('')
-    setListOpen(false)
     setSelectedIds([])
     setCosts({})
     setBySize(false)
@@ -139,7 +137,6 @@ export function FinanceCostModal({
     .map((product, index) => ({ product, index, here: inReport(product) }))
     .filter((item) => !selectedIds.includes(item.product.id) && kizProductMatches(item.product, query))
     .sort((a, b) => Number(b.here) - Number(a.here) || a.index - b.index)
-    .slice(0, 40)
 
   const save = async () => {
     const patches: { id: string; cost_price: number | null }[] = []
@@ -272,26 +269,18 @@ export function FinanceCostModal({
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Артикул</label>
             <input
               value={query}
-              onMouseDown={() => setListOpen(true)}
-              onFocus={() => setListOpen(true)}
-              onChange={(event) => { setQuery(event.target.value); setListOpen(true) }}
+              onChange={(event) => setQuery(event.target.value)}
               placeholder="Название, артикул или баркод"
-              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400"
+              className="mt-1 w-full shrink-0 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400"
             />
-            {listOpen && (
-              <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+            <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
                 {loading && <p className="px-3 py-2 text-sm text-slate-400">Загружаем товары…</p>}
                 {!loading && found.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">Ничего не найдено</p>}
                 {found.map(({ product, here }) => (
                   <button
                     key={product.id}
                     type="button"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      setSelectedIds((current) => [...current, product.id])
-                      setQuery('')
-                      setListOpen(true)
-                    }}
+                    onClick={() => setSelectedIds((current) => current.includes(product.id) ? current : [...current, product.id])}
                     className={`flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left last:border-0 ${here ? 'bg-emerald-50 hover:bg-emerald-100' : 'hover:bg-slate-50'}`}
                   >
                     <PhotoThumb url={kizPhotoUrl(product.photos)} previewZIndex={80} />
@@ -302,8 +291,7 @@ export function FinanceCostModal({
                     </span>
                   </button>
                 ))}
-              </div>
-            )}
+            </div>
           </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex shrink-0 items-center justify-end px-4 pt-4">

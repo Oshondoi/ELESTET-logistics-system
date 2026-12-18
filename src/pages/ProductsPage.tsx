@@ -5,7 +5,8 @@ import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { PhotoThumb } from '../components/ui/PhotoThumb'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
-import { fetchLastSync, fetchProducts, triggerSync, updateProductsCost } from '../services/productService'
+import { FinanceCostModal } from '../components/finance/FinanceCostModal'
+import { fetchLastSync, fetchProducts, triggerSync } from '../services/productService'
 import { fetchMarkingDefectsByStore } from '../services/fulfillmentService'
 import { applyExcelWorksheetStandards } from '../lib/excelStandards'
 import { getStoreSelectorLabel } from '../lib/storeDisplay'
@@ -25,21 +26,6 @@ function formatSyncTime(iso: string): string {
   if (diff < 3600) return `${Math.floor(diff / 60)} мин назад`
   if (diff < 86400) return `${Math.floor(diff / 3600)} ч назад`
   return `${Math.floor(diff / 86400)} дн назад`
-}
-
-function formatCostDraft(value: number | null | undefined): string {
-  if (value === null || value === undefined) return ''
-  return String(value)
-}
-
-function parseCostDraft(value: string): number | null {
-  const normalized = value.trim().replace(',', '.')
-  if (!normalized) return null
-  const parsed = Number(normalized)
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new Error('Себестоимость должна быть числом 0 или больше')
-  }
-  return Math.round(parsed * 100) / 100
 }
 
 function normalizedVendorCode(value: string | null | undefined): string {
@@ -155,10 +141,7 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
   const [isSyncing, setIsSyncing] = useState(false)
   const [isLoadingProducts, setIsLoadingProducts] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
-  const [costError, setCostError] = useState<string | null>(null)
-  const [isCostEditMode, setIsCostEditMode] = useState(false)
-  const [isSavingCosts, setIsSavingCosts] = useState(false)
-  const [costDrafts, setCostDrafts] = useState<Record<string, string>>({})
+  const [costOpen, setCostOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const [expandAll, setExpandAll] = useState(() => localStorage.getItem('elestet-products-expand-all') === 'true')
@@ -217,14 +200,6 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
 
   const selectedDefectStore = stores.find((s) => s.id === defectStoreId)
 
-  const buildCostDrafts = useCallback((source: Product[]) => {
-    const nextDrafts: Record<string, string> = {}
-    source.forEach((product) => {
-      nextDrafts[product.id] = formatCostDraft(product.cost_price)
-    })
-    return nextDrafts
-  }, [])
-
   const loadProducts = useCallback(async (storeId: string) => {
     if (!storeId) return
     setIsLoadingProducts(true)
@@ -244,13 +219,8 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
     void loadProducts(selectedStoreId)
     setSearch('')
     setSyncError(null)
-    setCostError(null)
-    setIsCostEditMode(false)
+    setCostOpen(false)
   }, [selectedStoreId, loadProducts])
-
-  useEffect(() => {
-    setCostDrafts(buildCostDrafts(products))
-  }, [products, buildCostDrafts])
 
   const loadDefects = useCallback(async (storeId: string, accountId: string) => {
     if (!storeId || !accountId) return
@@ -315,64 +285,11 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
     return a.nm_id - b.nm_id
   })
 
-  const hasCostChanges = products.some((product) => {
-    const current = formatCostDraft(product.cost_price)
-    const draft = costDrafts[product.id] ?? ''
-    return draft !== current
-  })
-
-  const handleStartCostEdit = () => {
-    setCostError(null)
-    setIsCostEditMode(true)
-  }
-
-  const handleCancelCostEdit = () => {
-    setCostError(null)
-    setCostDrafts(buildCostDrafts(products))
-    setIsCostEditMode(false)
-  }
-
-  const handleSaveCosts = async () => {
-    const changed = products.filter((product) => {
-      const current = formatCostDraft(product.cost_price)
-      const draft = costDrafts[product.id] ?? ''
-      return draft !== current
-    })
-
-    if (changed.length === 0) {
-      setIsCostEditMode(false)
-      return
-    }
-
-    setCostError(null)
-    setIsSavingCosts(true)
-    try {
-      const patches = changed.map((product) => ({
-        id: product.id,
-        cost_price: parseCostDraft(costDrafts[product.id] ?? ''),
-      }))
-
-      await updateProductsCost(patches)
-
-      const nextCostMap = new Map(patches.map((p) => [p.id, p.cost_price]))
-      setProducts((prev) => prev.map((product) => (
-        nextCostMap.has(product.id)
-          ? { ...product, cost_price: nextCostMap.get(product.id) ?? null }
-          : product
-      )))
-      setIsCostEditMode(false)
-    } catch (err) {
-      setCostError(err instanceof Error ? err.message : 'Не удалось сохранить себестоимость')
-    } finally {
-      setIsSavingCosts(false)
-    }
-  }
-
   const handleDownloadCosts = () => {
     const selectedOptionalColumns = new Set<ProductExportColumnKey>(productExportSelectedOptionalColumns)
     const columns = PRODUCT_EXPORT_COLUMNS.filter((column) => column.required || selectedOptionalColumns.has(column.key))
     const dataRows = orderedProducts.flatMap((product) => {
-      const draftCost = costDrafts[product.id] ?? formatCostDraft(product.cost_price)
+      const draftCost = product.cost_price == null ? '' : String(product.cost_price)
       const categoryParent = (product as Product & { category_parent?: string | null }).category_parent ?? ''
       return getProductExportSizeRows(product).map((sizeRow) => columns.map((column): string => {
         switch (column.key) {
@@ -695,7 +612,6 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
                   variant="secondary"
                   className="rounded-xl px-3 py-2 text-xs"
                   onClick={() => setProductExportOpen(true)}
-                  disabled={isSavingCosts}
                   title="Скачать Excel"
                   aria-label="Скачать Excel"
                 >
@@ -705,42 +621,11 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
                     <path d="M5 21h14" />
                   </svg>
                 </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="rounded-xl px-3 py-2 text-xs"
-                  onClick={handleCancelCostEdit}
-                  disabled={!isCostEditMode || isSavingCosts}
-                >
-                  Отмена
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="rounded-xl px-3 py-2 text-xs"
-                  onClick={handleStartCostEdit}
-                  disabled={isCostEditMode || isSavingCosts}
-                >
-                  Редактировать
-                </Button>
-                <Button
-                  type="button"
-                  className="rounded-xl px-3 py-2 text-xs"
-                  onClick={() => void handleSaveCosts()}
-                  disabled={!isCostEditMode || !hasCostChanges || isSavingCosts}
-                >
-                  {isSavingCosts ? 'Сохранение...' : 'Сохранить'}
-                </Button>
+                <button type="button" className="elestet-btn" onClick={() => setCostOpen(true)} disabled={!selectedStoreId}>Себестоимость</button>
               </>
             )}
           </div>
         </div>
-
-        {costError && (
-          <div className="border-b border-slate-100 px-5 py-2">
-            <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-600">{costError}</p>
-          </div>
-        )}
 
         {/* Таблица */}
         {!isLoadingProducts && filtered.length === 0 ? (
@@ -838,21 +723,7 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
                       <td className="px-4 py-3 text-xs text-slate-500">{product.country ?? '—'}</td>
                       <td className="px-4 py-3 text-xs text-slate-400">{product.category ?? '—'}</td>
                       <td className="px-4 py-3 text-xs text-slate-400">{(product as any).category_parent ?? '—'}</td>
-                      <td className="px-4 py-2.5 text-xs text-slate-600">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={costDrafts[product.id] ?? ''}
-                          disabled={!isCostEditMode || isSavingCosts}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => {
-                            const next = e.target.value.replace(',', '.')
-                            setCostDrafts((prev) => ({ ...prev, [product.id]: next }))
-                          }}
-                          placeholder="—"
-                          className="h-8 w-28 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 placeholder:text-slate-300 focus:border-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
-                        />
-                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{product.cost_price == null ? '—' : String(product.cost_price)}</td>
                     </tr>
                     {/* Строки размеров с анимацией (grid-trick как в логистике) */}
                     <tr>
@@ -1002,6 +873,16 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
       {/* Превью фото при наведении */}
       </> }
       </> }
+      <FinanceCostModal
+        open={costOpen}
+        scope="all"
+        storeId={selectedStoreId}
+        reportId=""
+        onClose={() => {
+          setCostOpen(false)
+          void loadProducts(selectedStoreId)
+        }}
+      />
     </div>
   )
 }
