@@ -307,7 +307,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
             <tr key={`${row.nm_id}-${row.barcode ?? ''}-${row.tech_size ?? ''}`} className="text-slate-700">
               {!hide.has('article') && (
                 <td className={`py-1.5 ${grid(true)} ${pin('article')}`}>
-                  <div className="flex w-full items-center justify-center gap-2">
+                  <div className="flex items-center gap-2">
                     <PhotoThumb url={photos[row.nm_id ?? ''] ?? null} className="h-[60px] w-[45px] shrink-0 rounded-md" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1 whitespace-nowrap">
@@ -360,7 +360,11 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                 withSize && !hide.has('barcode') ? 'barcode' : '',
               ].filter(Boolean)
               const cells = lead.length ? lead : ['total']
-              return cells.map((id, index) => <td key={id} className={`bg-white py-1.5 text-center border-t ${grid(index === 0)} ${index === 0 && firstText ? pin(firstText) : ''}`}><div className="flex justify-center">{index === 0 ? 'Итого' : ''}</div></td>)
+              return cells.map((id, index) => (
+                <td key={id} className={`bg-white py-1.5 border-t ${id === 'article' ? '' : 'text-center'} ${grid(index === 0)} ${index === 0 && firstText ? pin(firstText) : ''}`}>
+                  {id === 'article' ? (index === 0 ? 'Итого' : '') : <div className="flex justify-center">{index === 0 ? 'Итого' : ''}</div>}
+                </td>
+              ))
             })()}
             {GROUP_HEAD.filter((column) => !hide.has(column.key)).map((column, index) => (
               column.kind === 'pair' && column.amountKey ? (
