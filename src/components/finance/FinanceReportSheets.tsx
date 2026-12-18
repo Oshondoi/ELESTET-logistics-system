@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { PhotoThumb } from '../ui/PhotoThumb'
-import type { FinanceSheetKind, FinanceSheetRow, FinanceStorageWeight } from '../../services/financeReportService'
+import type { FinanceSheetKind, FinanceSheetRow, FinanceStorageDay, FinanceStorageWeight } from '../../services/financeReportService'
 
 const money = (cents: string | null | undefined, currency: string) => {
   if (cents == null || cents === '') return '—'
@@ -597,8 +597,58 @@ const shareByNm = (rows: FinanceSheetRow[], kind: FinanceSheetKind, byNm: Record
   return shares
 }
 
-const applyStorage = (rows: FinanceSheetRow[], kind: FinanceSheetKind, weights: FinanceStorageWeight[] | null, documentCents: string | null) => {
-  if (kind === 'detail' || weights == null || documentCents == null || documentCents === '') return rows
+const shareDay = (total: bigint, list: { nm: string; barcode: string; weight: bigint }[]) => {
+  const weightSum = list.reduce((sum, row) => sum + row.weight, 0n)
+  const byBarcode = new Map<string, bigint>()
+  const byNm = new Map<string, bigint>()
+  if (weightSum === 0n || list.length === 0) return { byBarcode, byNm }
+  let used = 0n
+  list.forEach((row, index) => {
+    const share = index === list.length - 1 ? total - used : total * row.weight / weightSum
+    used += share
+    const key = `${row.nm}\t${row.barcode}`
+    byBarcode.set(key, (byBarcode.get(key) ?? 0n) + share)
+    byNm.set(row.nm, (byNm.get(row.nm) ?? 0n) + share)
+  })
+  return { byBarcode, byNm }
+}
+
+const applyStorage = (rows: FinanceSheetRow[], kind: FinanceSheetKind, weights: FinanceStorageWeight[] | null, documentCents: string | null, days: FinanceStorageDay[] | null) => {
+  if (kind === 'detail' || weights == null) return rows
+  const dated = weights.some((row) => row.date)
+  if (dated) {
+    if (days == null) return rows
+    const byDay = new Map<string, Map<string, { nm: string; barcode: string; weight: bigint }>>()
+    weights.forEach((row) => {
+      if (!row.date) return
+      const key = `${row.nm_id}\t${row.barcode}`
+      const day = byDay.get(row.date) ?? new Map()
+      const current = day.get(key)
+      day.set(key, { nm: row.nm_id, barcode: row.barcode, weight: (current?.weight ?? 0n) + BigInt(row.weight || '0') })
+      byDay.set(row.date, day)
+    })
+    const somByDate = new Map<string, bigint>()
+    days.forEach((day) => {
+      const date = day.date.slice(0, 10)
+      somByDate.set(date, (somByDate.get(date) ?? 0n) + BigInt(day.cents || '0'))
+    })
+    const byBarcode = new Map<string, bigint>()
+    const byNm = new Map<string, bigint>()
+    somByDate.forEach((total, date) => {
+      const list = [...(byDay.get(date)?.values() ?? [])]
+        .filter((row) => row.weight !== 0n)
+        .sort((left, right) => left.nm === right.nm ? left.barcode.localeCompare(right.barcode) : left.nm.localeCompare(right.nm))
+      const placed = shareDay(total, list)
+      placed.byBarcode.forEach((cents, key) => byBarcode.set(key, (byBarcode.get(key) ?? 0n) + cents))
+      placed.byNm.forEach((cents, nm) => byNm.set(nm, (byNm.get(nm) ?? 0n) + cents))
+    })
+    return rows.map((row) => {
+      const nm = row.nm_id ?? ''
+      const share = kind === 'barcode' ? byBarcode.get(`${nm}\t${row.barcode ?? ''}`) : byNm.get(nm)
+      return { ...row, storage_cents: (share ?? 0n).toString() }
+    })
+  }
+  if (documentCents == null || documentCents === '') return rows
   const groups = new Map<string, { nm: string; barcode: string; weight: bigint }>()
   weights.forEach((row) => {
     const key = `${row.nm_id}\t${row.barcode}`
@@ -666,6 +716,7 @@ export const FinanceReportSheets = ({
   summaryByNm,
   summaryMeta,
   storageWeights,
+  storageDays,
   storageDocumentCents,
   detailPage = 1,
   detailTotal = 0,
@@ -682,6 +733,7 @@ export const FinanceReportSheets = ({
   summaryByNm: Record<string, string> | null
   summaryMeta: { documentCents: string; chargedCents: string; unsplitCents: string } | null
   storageWeights: FinanceStorageWeight[] | null
+  storageDays: FinanceStorageDay[] | null
   storageDocumentCents: string | null
   adNote: string
   detailPage?: number
@@ -710,7 +762,7 @@ export const FinanceReportSheets = ({
   if (loading) return <p className="mt-3 text-sm text-slate-500">Считаем строки отчёта…</p>
   if (error) return <p className="mt-3 text-sm text-red-600">{error}</p>
   if (!rows.length) return <p className="mt-3 text-sm text-slate-500">В этом отчёте нет строк.</p>
-  const prepared = applyStorage(applyAds(rows, kind, adByNm, summaryByNm), kind, storageWeights, storageDocumentCents)
+  const prepared = applyStorage(applyAds(rows, kind, adByNm, summaryByNm), kind, storageWeights, storageDocumentCents, storageDays)
   const summaryNote = (() => {
     if (!summaryMeta || summaryByNm == null) return ''
     const document = BigInt(summaryMeta.documentCents || '0')
@@ -726,6 +778,7 @@ export const FinanceReportSheets = ({
   })()
   const storageNote = (() => {
     if (storageWeights == null || storageDocumentCents == null || storageDocumentCents === '') return ''
+    if (storageWeights.some((row) => row.date) && storageDays == null) return ''
     const document = BigInt(storageDocumentCents)
     const placed = prepared.reduce((sum, row) => sum + BigInt(row.storage_cents ?? '0'), 0n)
     if (document === placed) return ''

@@ -151,6 +151,15 @@ export const financeReportDetail = async (storeId: string, reportId: string, off
   return { rows: payload.rows ?? [], total: Number(payload.total ?? 0) }
 }
 
+export const financeStorageDays = async (storeId: string, reportId: string) => {
+  const { data, error } = await sheetRpc().rpc('wb_finance_storage_days', {
+    p_store_id: storeId,
+    p_report_id: reportId,
+  })
+  if (error) throw new Error(error.message)
+  return (data ?? []) as FinanceStorageDay[]
+}
+
 export const financeReportDeductions = async (storeId: string, reportId: string) => {
   const { data, error } = await sheetRpc().rpc('wb_finance_report_deductions', {
     p_store_id: storeId,
@@ -338,7 +347,8 @@ export const financeSaveReportSummaryAds = async (
   if (header.error) throw new Error(header.error.message)
 }
 
-export type FinanceStorageWeight = { nm_id: string; barcode: string; weight: string }
+export type FinanceStorageWeight = { nm_id: string; barcode: string; weight: string; date?: string }
+export type FinanceStorageDay = { date: string; cents: string }
 
 type StorageQuery = {
   eq: (column: string, value: string) => StorageQuery
@@ -372,10 +382,15 @@ export const financeLoadReportStorage = async (storeId: string, reportId: string
   if (!header.data?.length) return null
   const rows: FinanceStorageWeight[] = []
   for (let from = 0; ; from += 1000) {
-    const page = await db.from('wb_finance_report_storage').select('nm_id,barcode,weight').eq('store_id', storeId).eq('report_id', reportId).range(from, from + 999)
+    const page = await db.from('wb_finance_report_storage').select('nm_id,barcode,weight,storage_date').eq('store_id', storeId).eq('report_id', reportId).range(from, from + 999)
     if (page.error) throw new Error(page.error.message)
     const list = page.data ?? []
-    list.forEach((row) => rows.push({ nm_id: String(row.nm_id ?? ''), barcode: String(row.barcode ?? ''), weight: String(row.weight ?? '0') }))
+    list.forEach((row) => rows.push({
+      nm_id: String(row.nm_id ?? ''),
+      barcode: String(row.barcode ?? ''),
+      weight: String(row.weight ?? '0'),
+      date: row.storage_date ? String(row.storage_date).slice(0, 10) : undefined,
+    }))
     if (list.length < 1000) break
   }
   return rows
@@ -410,15 +425,16 @@ export const financeSaveReportStorage = async (storeId: string, reportId: string
   const removed = await db.from('wb_finance_report_storage').delete().eq('store_id', storeId).eq('report_id', reportId)
   if (removed.error) throw new Error(removed.error.message)
   for (let index = 0; index < rows.length; index += 400) {
-    const chunk = rows.slice(index, index + 400).filter((row) => row.nm_id).map((row) => ({
+    const chunk = rows.slice(index, index + 400).filter((row) => row.nm_id && row.date).map((row) => ({
       store_id: storeId,
       report_id: reportId,
+      storage_date: row.date,
       nm_id: row.nm_id,
       barcode: row.barcode,
       weight: row.weight,
     }))
     if (!chunk.length) continue
-    const saved = await db.from('wb_finance_report_storage').upsert(chunk, { onConflict: 'store_id,report_id,nm_id,barcode' })
+    const saved = await db.from('wb_finance_report_storage').upsert(chunk, { onConflict: 'store_id,report_id,storage_date,nm_id,barcode' })
     if (saved.error) throw new Error(saved.error.message)
   }
   const header = await db.from('wb_finance_report_storage_fetches').upsert({

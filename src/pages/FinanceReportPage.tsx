@@ -9,6 +9,7 @@ import {
   financeFetchPaidStorage,
   financeLoadReportAds,
   financeLoadReportStorage,
+  financeStorageDays,
   financeLoadReportSummaryAds,
   financeSavedStorageReports,
   financeSaveReportStorage,
@@ -25,6 +26,7 @@ import {
   financeSavedAdReports,
   financeReportStatus,
   type FinanceDocumentCheck,
+  type FinanceStorageDay,
   type FinanceStorageWeight,
   type FinanceMoneyLine,
   type FinanceSheetKind,
@@ -239,6 +241,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [savedAdIds, setSavedAdIds] = useState<string[]>([])
   const [adBusyId, setAdBusyId] = useState('')
   const [storageWeights, setStorageWeights] = useState<FinanceStorageWeight[] | null>(null)
+  const [storageDays, setStorageDays] = useState<FinanceStorageDay[] | null>(null)
   const [savedStorageIds, setSavedStorageIds] = useState<string[]>([])
   const [storageBusyId, setStorageBusyId] = useState('')
   const [profitCost, setProfitCost] = useState<{ reportId: string; cost: string; missing: string } | null>(null)
@@ -388,6 +391,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     setSummaryByNm(null)
     setSummaryMeta(null)
     setStorageWeights(null)
+    setStorageDays(null)
     setAdNote('')
     financeLoadReportAds(storeId, pickedId)
       .then((result) => {
@@ -404,6 +408,11 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       .then((result) => { if (!cancelled && result) setStorageWeights(result) })
       .catch((error: unknown) => {
         if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Сохранённое хранение не прочиталось.')
+      })
+    financeStorageDays(storeId, pickedId)
+      .then((days) => { if (!cancelled) setStorageDays(days) })
+      .catch((error: unknown) => {
+        if (!cancelled) setAdNote(error instanceof Error ? error.message : 'Дни хранения из детализации не прочитались.')
       })
     financeLoadReportSummaryAds(storeId, pickedId)
       .then((result) => {
@@ -439,7 +448,10 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       if (!rows) throw new Error('WB ещё формирует отчёт хранения. Нажмите кнопку ещё раз через минуту.')
       await financeSaveReportStorage(storeId, check.report_id, check.period_from, check.period_to, rows)
       setSavedStorageIds((current) => current.includes(check.report_id ?? '') ? current : [...current, check.report_id ?? ''])
-      if (check.report_id === pickedId) setStorageWeights(rows)
+      if (check.report_id === pickedId) {
+        setStorageWeights(rows)
+        setStorageDays(await financeStorageDays(storeId, check.report_id))
+      }
       setMessage(`Хранение ${check.report_id} разложено по артикулам за ${check.period_from} — ${check.period_to}`)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Хранение не сохранилось')
@@ -734,7 +746,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                   </div>
                 </div>
                 {reportView !== 'summary' && (
-                  <FinanceReportSheets kind={reportView} rows={sheetRows} currency={currency} loading={sheetLoading} error={sheetError} hidden={hiddenColumns[reportView]} photos={photoByNm} adByNm={adByNm} summaryByNm={summaryByNm} summaryMeta={summaryMeta} storageWeights={storageWeights} storageDocumentCents={check.detail?.storage ?? check.header?.storage ?? null} adNote={adNote} detailPage={detailPage} detailTotal={detailTotal} onDetailPage={setDetailPage} />
+                  <FinanceReportSheets kind={reportView} rows={sheetRows} currency={currency} loading={sheetLoading} error={sheetError} hidden={hiddenColumns[reportView]} photos={photoByNm} adByNm={adByNm} summaryByNm={summaryByNm} summaryMeta={summaryMeta} storageWeights={storageWeights} storageDays={storageDays} storageDocumentCents={check.detail?.storage ?? check.header?.storage ?? null} adNote={adNote} detailPage={detailPage} detailTotal={detailTotal} onDetailPage={setDetailPage} />
                 )}
                 {reportView === 'summary' && <div className="min-h-0 flex-1 overflow-auto">
                 <div className="mt-3 grid grid-cols-2 items-start gap-x-10">

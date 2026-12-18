@@ -1,7 +1,7 @@
 /**
  * wb-paid-storage — отчёт платного хранения WB за даты фин-отчёта.
- * Сумма warehousePrice в рублях. По артикулам её раскладывает клиент
- * весами на сумму «Хранение» из шапки, уже в валюте отчёта.
+ * warehousePrice в рублях остаётся весом дня, артикула и баркода.
+ * Сомы дня берутся из детализации. Курс на клиенте, отдельно на каждый день.
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -47,21 +47,34 @@ async function wbGet(apiKey: string, path: string) {
   return JSON.parse(text) as unknown
 }
 
+const asList = (raw: unknown) => {
+  if (Array.isArray(raw)) return raw
+  if (raw && typeof raw === 'object' && Array.isArray((raw as { data?: unknown }).data)) return (raw as { data: unknown[] }).data
+  return []
+}
+
+const dayOf = (row: Record<string, unknown>) => {
+  const text = String(row.date ?? row.originalDate ?? '').slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : ''
+}
+
 const aggregate = (raw: unknown) => {
-  const list = Array.isArray(raw) ? raw : []
-  const bucket = new Map<string, { nm_id: string; barcode: string; weight: bigint }>()
+  const list = asList(raw)
+  const bucket = new Map<string, { date: string; nm_id: string; barcode: string; weight: bigint }>()
   list.forEach((item) => {
     const row = item as Record<string, unknown>
     if (row.nmId == null || row.nmId === '') return
+    const date = dayOf(row)
+    if (!date) return
     const nm = String(row.nmId)
     const barcode = String(row.barcode ?? '')
-    const key = `${nm}\t${barcode}`
+    const key = `${date}\t${nm}\t${barcode}`
     const current = bucket.get(key)
-    bucket.set(key, { nm_id: nm, barcode, weight: (current?.weight ?? 0n) + scalePrice(row.warehousePrice) })
+    bucket.set(key, { date, nm_id: nm, barcode, weight: (current?.weight ?? 0n) + scalePrice(row.warehousePrice) })
   })
   return [...bucket.values()]
     .filter((row) => row.weight !== 0n)
-    .map((row) => ({ nm_id: row.nm_id, barcode: row.barcode, weight: row.weight.toString() }))
+    .map((row) => ({ date: row.date, nm_id: row.nm_id, barcode: row.barcode, weight: row.weight.toString() }))
 }
 
 Deno.serve(async (req: Request) => {
@@ -99,7 +112,13 @@ Deno.serve(async (req: Request) => {
       if (status === 'canceled' || status === 'purged') return err('WB отклонил отчёт хранения')
       if (status !== 'done') continue
       const report = await wbGet(apiKey, `/api/v1/paid_storage/tasks/${taskId}/download`)
-      return ok({ status: 'done', rows: aggregate(report) })
+      const rows = aggregate(report)
+      const list = asList(report)
+      if (list.length > 0 && rows.length === 0) {
+        const keys = Object.keys((list[0] ?? {}) as object).slice(0, 24).join(', ')
+        return err(`В отчёте хранения нет даты у строк. Поля: ${keys}`)
+      }
+      return ok({ status: 'done', rows })
     }
     return ok({ status: 'processing', task_id: taskId })
   } catch (error) {
