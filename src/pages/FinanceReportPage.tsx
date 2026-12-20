@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { FinanceCostModal } from '../components/finance/FinanceCostModal'
-import { FinanceReportSheets, REPORT_COLUMN_GROUPS } from '../components/finance/FinanceReportSheets'
+import { FinanceReportSheets, REPORT_COLUMN_GROUPS, financeSheetWithStorage, reportCellText } from '../components/finance/FinanceReportSheets'
 import { supabase } from '../lib/supabase'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
 import { Card } from '../components/ui/Card'
+import { Modal } from '../components/ui/Modal'
+import { PhotoThumb } from '../components/ui/PhotoThumb'
 import { showToast } from '../components/ui/Toast'
 import { ChromeTabs } from '../components/ui/ChromeTabs'
 import {
@@ -23,6 +25,7 @@ import {
   financeReportHeader,
   financeReportRows,
   financeProductPhotos,
+  type FinanceCatalogItem,
   financeReportSheet,
   financeSaveReportAds,
   financeSavedAdReports,
@@ -35,6 +38,7 @@ import {
   type FinanceSheetKind,
   type FinanceSheetRow,
 } from '../services/financeReportService'
+import { fetchStoreBrandSubject } from '../services/productService'
 import type { Store } from '../types'
 
 const LINES: { key: keyof FinanceMoneyLine; label: string }[] = [
@@ -173,6 +177,32 @@ const REPORT_VIEWS: { id: ReportView; label: string }[] = [
 
 const PLACE_KEY = 'elestet-finance-report-place'
 const COLUMNS_KEY = 'elestet-finance-report-columns'
+const FILTERS_KEY = 'elestet-finance-report-filters'
+
+const SUMMARY_FILTERS: { id: string; label: string }[] = [
+  { id: 'before_spp', label: 'Продажа без вычета СПП' },
+  { id: 'returns', label: 'Возвраты' },
+  { id: 'revenue', label: 'Выручка без вычета СПП' },
+  { id: 'spp', label: 'СПП' },
+  { id: 'retail', label: 'Продажа' },
+  { id: 'commission', label: 'Комиссия' },
+  { id: 'acquiring', label: 'Эквайринг' },
+  { id: 'for_pay', label: 'К перечислению' },
+  { id: 'delivery', label: 'Стоимость доставки' },
+  { id: 'storage', label: 'Хранение' },
+  { id: 'acceptance', label: 'Стоимость обработки товара' },
+  { id: 'deduction', label: 'Прочие удержания' },
+  { id: 'penalty', label: 'Штрафы' },
+  { id: 'additional', label: 'Корректировка ВВ' },
+  { id: 'cashback', label: 'Баллы лояльности' },
+  { id: 'loyalty_fee', label: 'Участие в лояльности' },
+  { id: 'bank', label: 'Итого к оплате' },
+  { id: 'cost', label: 'Общая себестоимость' },
+  { id: 'profit', label: 'Чистая прибыль' },
+]
+
+type ValueFilters = Record<string, string[]>
+type SavedFilters = Record<ReportView, ValueFilters>
 
 type HiddenColumns = Record<FinanceSheetKind, string[]>
 
@@ -189,6 +219,85 @@ const readColumns = (): HiddenColumns => {
   } catch {
     return emptyColumns()
   }
+}
+
+const emptyFilters = (): SavedFilters => ({ summary: {}, article: {}, barcode: {}, detail: {} })
+
+const readFilters = (): SavedFilters => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(FILTERS_KEY) ?? '') as Partial<SavedFilters>
+    const next = emptyFilters()
+    ;(['summary', 'article', 'barcode', 'detail'] as const).forEach((view) => {
+      const bucket = parsed[view]
+      if (!bucket || typeof bucket !== 'object') return
+      Object.entries(bucket).forEach(([columnId, values]) => {
+        if (Array.isArray(values)) next[view][columnId] = values.filter((item) => typeof item === 'string')
+      })
+    })
+    return next
+  } catch {
+    return emptyFilters()
+  }
+}
+
+const articleTexts = (row: FinanceSheetRow) => [row.nm_id, row.article, row.title].filter((value, index, list): value is string => Boolean(value) && list.indexOf(value) === index)
+
+const cellMatches = (row: FinanceSheetRow, columnId: string, values: string[], currency: string) => {
+  if (columnId === 'article') return articleTexts(row).some((text) => values.includes(text))
+  return values.includes(reportCellText(row, columnId, currency))
+}
+
+const FilterCopyValue = ({ value, label }: { value: string; label: string }) => {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      title={copied ? 'Скопировано' : label}
+      onClick={() => {
+        void navigator.clipboard.writeText(value).then(() => {
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1600)
+        }).catch(() => showToast('Не удалось скопировать. Разрешите сайту доступ к буферу обмена и повторите попытку.'))
+      }}
+      className={`cursor-copy rounded px-0.5 ${copied ? 'bg-emerald-100 text-emerald-700' : 'hover:bg-blue-50 hover:text-blue-600'}`}
+    >
+      {value}
+    </button>
+  )
+}
+
+const FilterProductLine = ({ photo, title, nmId, seller, barcode, size }: { photo: string | null; title: string; nmId: string; seller: string; barcode: string; size?: string }) => (
+  <>
+    <PhotoThumb url={photo} previewZIndex={80} />
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-sm font-medium text-slate-800">{title || 'Без названия'}</span>
+      <span className="block truncate text-xs text-slate-400">
+        {nmId ? <FilterCopyValue value={nmId} label="Скопировать артикул WB" /> : null}
+        {nmId && seller ? ' · ' : null}
+        {seller ? <FilterCopyValue value={seller} label="Скопировать артикул продавца" /> : (!nmId ? 'без артикула продавца' : null)}
+        {nmId && !seller ? ' · без артикула продавца' : null}
+      </span>
+      {(barcode || size) && (
+        <span className="block truncate text-xs text-slate-500">
+          {barcode ? <FilterCopyValue value={barcode} label="Скопировать баркод" /> : null}
+          {size && <span className="ml-1 text-sm font-bold text-slate-800">{size}</span>}
+        </span>
+      )}
+    </span>
+  </>
+)
+
+const passesFilter = (row: FinanceSheetRow, filters: ValueFilters, currency: string, catalog: Record<string, FinanceCatalogItem>) => {
+  const rules = Object.entries(filters).filter(([, values]) => values.length > 0)
+  if (!rules.length) return true
+  return rules.every(([columnId, values]) => {
+    if (columnId === 'subject' || columnId === 'brand') {
+      const product = catalog[row.nm_id ?? '']
+      const value = columnId === 'subject' ? product?.subject : product?.brand
+      return Boolean(value) && values.includes(value as string)
+    }
+    return cellMatches(row, columnId, values, currency)
+  })
 }
 
 const readPlace = () => {
@@ -223,6 +332,15 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [reportView, setReportView] = useState<ReportView>(place.view)
   const [hiddenColumns, setHiddenColumns] = useState<HiddenColumns>(readColumns)
   const [columnMenu, setColumnMenu] = useState(false)
+  const [filters, setFilters] = useState<SavedFilters>(readFilters)
+  const [filterMenu, setFilterMenu] = useState(false)
+  const [filterColumn, setFilterColumn] = useState('')
+  const [subjectQuery, setSubjectQuery] = useState('')
+  const [brandQuery, setBrandQuery] = useState('')
+  const [subjectOptions, setSubjectOptions] = useState<string[]>([])
+  const [brandOptions, setBrandOptions] = useState<string[]>([])
+  const [filterQuery, setFilterQuery] = useState('')
+  const [filterDraft, setFilterDraft] = useState<ValueFilters>({})
   const [sheetFull, setSheetFull] = useState(false)
   const sheetRef = useRef<HTMLDivElement>(null)
   const [sheetRows, setSheetRows] = useState<FinanceSheetRow[]>([])
@@ -235,6 +353,10 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [summaryByNm, setSummaryByNm] = useState<Record<string, string> | null>(null)
   const [summaryMeta, setSummaryMeta] = useState<{ documentCents: string; chargedCents: string; unsplitCents: string } | null>(null)
   const [photoByNm, setPhotoByNm] = useState<Record<string, string>>({})
+  const [catalogByNm, setCatalogByNm] = useState<Record<string, FinanceCatalogItem>>({})
+  const [reportArticleRows, setReportArticleRows] = useState<FinanceSheetRow[]>([])
+  const [reportBarcodeRows, setReportBarcodeRows] = useState<FinanceSheetRow[]>([])
+  const [reportRowsId, setReportRowsId] = useState('')
   const [adNote, setAdNote] = useState('')
   const [savedAdIds, setSavedAdIds] = useState<string[]>([])
   const [adBusyId, setAdBusyId] = useState('')
@@ -297,12 +419,19 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
     localStorage.setItem(COLUMNS_KEY, JSON.stringify(hiddenColumns))
   }, [hiddenColumns])
 
+  useEffect(() => {
+    localStorage.setItem(FILTERS_KEY, JSON.stringify(filters))
+  }, [filters])
+
   const toggleColumn = (kind: FinanceSheetKind, id: string) => {
     setHiddenColumns((current) => {
       const list = current[kind]
       return { ...current, [kind]: list.includes(id) ? list.filter((item) => item !== id) : [...list, id] }
     })
   }
+
+  const summaryPicked = filters.summary.row ?? []
+  const showSummary = (id: string) => summaryPicked.length === 0 || summaryPicked.includes(id)
 
   useEffect(() => {
     setStoreId((current) => {
@@ -370,12 +499,26 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   useEffect(() => {
     if (!storeId) {
       setPhotoByNm({})
+      setCatalogByNm({})
       return
     }
     let cancelled = false
     financeProductPhotos(storeId)
-      .then((photos) => { if (!cancelled) setPhotoByNm(photos) })
-      .catch(() => { if (!cancelled) setPhotoByNm({}) })
+      .then(({ photos, catalog }) => { if (!cancelled) { setPhotoByNm(photos); setCatalogByNm(catalog) } })
+      .catch(() => { if (!cancelled) { setPhotoByNm({}); setCatalogByNm({}) } })
+    return () => { cancelled = true }
+  }, [storeId])
+
+  useEffect(() => {
+    if (!storeId) {
+      setSubjectOptions([])
+      setBrandOptions([])
+      return
+    }
+    let cancelled = false
+    fetchStoreBrandSubject(storeId)
+      .then(({ brands, subjects }) => { if (!cancelled) { setBrandOptions(brands); setSubjectOptions(subjects) } })
+      .catch(() => { if (!cancelled) { setBrandOptions([]); setSubjectOptions([]) } })
     return () => { cancelled = true }
   }, [storeId])
 
@@ -406,6 +549,40 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
       })
     return () => { cancelled = true }
   }, [sheetCacheKey, reportView, storeId, pickedId, detailPage])
+
+  useEffect(() => {
+    if (!storeId || !pickedId) {
+      setReportArticleRows([])
+      setReportBarcodeRows([])
+      setReportRowsId('')
+      return
+    }
+    let cancelled = false
+    const articleKey = `${storeId}:${pickedId}:article:1`
+    const barcodeKey = `${storeId}:${pickedId}:barcode:1`
+    const take = (kind: 'article' | 'barcode', key: string) => {
+      const cached = sheetCache.current[key]
+      if (cached) return Promise.resolve(cached.rows)
+      return financeReportSheet(storeId, pickedId, kind).then((rows) => {
+        if (!sheetCache.current[key]) sheetCache.current[key] = { rows, total: 0 }
+        return rows
+      })
+    }
+    Promise.all([take('article', articleKey), take('barcode', barcodeKey)])
+      .then(([articles, barcodes]) => {
+        if (cancelled) return
+        setReportArticleRows(articles)
+        setReportBarcodeRows(barcodes)
+        setReportRowsId(pickedId)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setReportArticleRows([])
+        setReportBarcodeRows([])
+        setReportRowsId('')
+      })
+    return () => { cancelled = true }
+  }, [storeId, pickedId, sheetRows])
 
   useEffect(() => {
     if (reportView === 'detail' || !storeId || !pickedId) return
@@ -877,7 +1054,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                         : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>}
                     </button>
                     <div className="relative z-40">
-                      <button type="button" className={`elestet-btn elestet-btn-compact${columnMenu ? ' is-on' : ''}`} aria-label="Колонки" aria-expanded={columnMenu} onClick={() => setColumnMenu((open) => !open)}>
+                      <button type="button" className={`elestet-btn elestet-btn-compact${columnMenu ? ' is-on' : ''}`} aria-label="Колонки" aria-expanded={columnMenu} onClick={() => { setFilterMenu(false); setColumnMenu((open) => !open) }}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
                       </button>
                       {columnMenu && (
@@ -899,6 +1076,9 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                         </>
                       )}
                     </div>
+                    <button type="button" className={`elestet-btn elestet-btn-compact${filterMenu || Object.values(filters[reportView]).some((values) => values.length > 0) ? ' is-on' : ''}`} aria-label="Фильтр" aria-expanded={filterMenu} onClick={() => { setColumnMenu(false); if (filterMenu) { setFilterMenu(false); return } setFilterQuery(''); setFilterDraft(Object.fromEntries(Object.entries(filters[reportView]).map(([key, values]) => [key, [...values]]))); setFilterMenu(true) }}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5h16l-6 7v6l-4 2v-8L4 5z" /></svg>
+                    </button>
                     <div className="flex flex-wrap items-center gap-2">
                       {REPORT_VIEWS.map((view) => (
                         <button
@@ -914,8 +1094,159 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                     <button type="button" className="elestet-btn" onClick={() => setCostScope('report')}>Себестоимость</button>
                   </div>
                 </div>
+                {(() => {
+                  const filterColumns = reportView === 'summary'
+                    ? [{ id: 'row', label: 'Строка' }]
+                    : (REPORT_COLUMN_GROUPS.find((group) => group.id === reportView)?.columns ?? [])
+                  const activeFilterColumn = filterColumns.some((column) => column.id === filterColumn) ? filterColumn : (filterColumns[0]?.id ?? '')
+                  const deductionItems = deductionLines && deductionLines.reportId === check.report_id ? deductionLines.lines : []
+                  const summaryItems = [
+                    ...SUMMARY_FILTERS,
+                    ...deductionItems.map((item) => ({ id: `deduction:${item.label}`, label: item.label })),
+                  ]
+                  const columnValues = (columnId: string) => {
+                    if (reportView === 'summary') return summaryItems
+                    const values = new Set<string>()
+                    sheetRows.forEach((row) => {
+                      if (columnId === 'article') articleTexts(row).forEach((text) => values.add(text))
+                      else values.add(reportCellText(row, columnId, currency))
+                    })
+                    return [...values].sort((left, right) => left.localeCompare(right, 'ru')).map((value) => ({ id: value, label: value }))
+                  }
+                  const needle = filterQuery.trim().toLowerCase()
+                  const sellerOf = (row: FinanceSheetRow) => row.article && row.article !== row.nm_id && row.article !== row.title ? row.article : ''
+                  const productPicks: { key: string; nmId: string; seller: string; title: string; barcode: string; size: string; search: string; columnId: string; filterId: string }[] = []
+                  const reportRowsReady = reportRowsId === pickedId
+                  const reportRows = !reportRowsReady || reportView === 'summary'
+                    ? []
+                    : reportView === 'article' ? reportArticleRows : reportBarcodeRows
+                  const filterRows = reportView === 'article' || reportView === 'barcode'
+                    ? financeSheetWithStorage(reportRows, reportView, storageWeights, check.detail?.storage ?? check.header?.storage ?? null, storageDays)
+                    : reportRows
+                  if (reportView !== 'summary') {
+                    const seen = new Set<string>()
+                    if (reportView === 'article') {
+                      const firstByNm = new Map<string, FinanceSheetRow>()
+                      filterRows.forEach((row) => {
+                        const nm = row.nm_id ?? ''
+                        if (nm && !firstByNm.has(nm)) firstByNm.set(nm, row)
+                      })
+                      firstByNm.forEach((row, nm) => {
+                        const info = catalogByNm[nm]
+                        const seller = sellerOf(row) || info?.vendor || ''
+                        const title = row.title || info?.name || ''
+                        const search = (info?.barcodes ?? []).join(' ')
+                        productPicks.push({ key: nm, nmId: nm, seller, title, barcode: '', size: '', search, columnId: 'article', filterId: nm })
+                      })
+                    } else {
+                      filterRows.forEach((row) => {
+                        const nm = row.nm_id ?? ''
+                        const info = catalogByNm[nm]
+                        const seller = sellerOf(row) || info?.vendor || ''
+                        const title = row.title || info?.name || ''
+                        const barcode = row.barcode ?? ''
+                        const size = !row.storage_only ? (row.tech_size ?? '') : ''
+                        const columnId = barcode ? 'barcode' : 'article'
+                        const filterId = columnId === 'barcode' ? barcode : (nm || seller || title)
+                        if (!filterId) return
+                        const key = `${columnId}:${filterId}`
+                        if (seen.has(key)) return
+                        seen.add(key)
+                        productPicks.push({ key, nmId: nm, seller, title, barcode, size, search: size, columnId, filterId })
+                      })
+                    }
+                  }
+                  const productMatch = (item: (typeof productPicks)[number]) => !needle || [item.title, item.nmId, item.seller, item.barcode, item.size, item.search].some((part) => part.toLowerCase().includes(needle))
+                  const showProducts = reportView !== 'summary' && (Boolean(needle) || activeFilterColumn === 'article' || activeFilterColumn === 'barcode')
+                  const pickedSubjects = filterDraft.subject ?? []
+                  const pickedBrands = filterDraft.brand ?? []
+                  const matchesFacet = (nmId: string) => {
+                    const product = catalogByNm[nmId]
+                    if (pickedSubjects.length && !pickedSubjects.includes(product?.subject ?? '')) return false
+                    if (pickedBrands.length && !pickedBrands.includes(product?.brand ?? '')) return false
+                    return true
+                  }
+                  const visibleProducts = (showProducts ? productPicks.filter((item) => productMatch(item) && matchesFacet(item.nmId)) : [])
+                    .sort((left, right) => left.title.localeCompare(right.title, 'ru') || left.barcode.localeCompare(right.barcode, 'ru'))
+                  const plainColumns = reportView === 'summary'
+                    ? filterColumns
+                    : filterColumns.filter((column) => {
+                      if (showProducts && !needle) return false
+                      if (needle) return column.id !== 'article' && column.id !== 'barcode'
+                      return column.id === activeFilterColumn
+                    })
+                  const plainAvailable = reportView === 'article' || reportView === 'barcode' ? [] : plainColumns.flatMap((column) => columnValues(column.id)
+                    .filter((item) => item.label.toLowerCase().includes(needle))
+                    .map((item) => ({ ...item, columnId: column.id, columnLabel: column.label })))
+                  const toggleDraft = (columnId: string, id: string) => setFilterDraft((current) => {
+                    const list = current[columnId] ?? []
+                    return { ...current, [columnId]: list.includes(id) ? list.filter((item) => item !== id) : [...list, id] }
+                  })
+                  return (
+                    <Modal
+                      open={filterMenu}
+                      tall
+                      fill
+                      title="Фильтр"
+                      onClose={() => setFilterMenu(false)}
+                      footer={(
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => { setFilterDraft({}); setFilterQuery(''); setSubjectQuery(''); setBrandQuery('') }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">Очистить</button>
+                          <button type="button" onClick={() => { setFilters((current) => ({ ...current, [reportView]: filterDraft })); setFilterMenu(false) }} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">Применить</button>
+                        </div>
+                      )}
+                    >
+                      <div className="flex min-h-0 flex-1">
+                        <div className="flex min-h-0 w-[30%] min-w-0 flex-col overflow-hidden border-r border-slate-200 p-4">
+                          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                            <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Предмет</label>
+                            <input value={subjectQuery} onChange={(event) => setSubjectQuery(event.target.value)} placeholder="Поиск" className="mt-1 w-full shrink-0 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400" />
+                            <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                              {subjectOptions.filter((name) => name.toLowerCase().includes(subjectQuery.trim().toLowerCase())).length === 0 && <p className="px-3 py-2 text-sm text-slate-400">Ничего не найдено</p>}
+                              {subjectOptions.filter((name) => name.toLowerCase().includes(subjectQuery.trim().toLowerCase())).map((name) => (
+                                <button key={name} type="button" onClick={() => toggleDraft('subject', name)} className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${(filterDraft.subject ?? []).includes(name) ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}>
+                                  {name}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex min-h-0 w-[30%] min-w-0 flex-col overflow-hidden border-r border-slate-200 p-4">
+                          <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Бренд</label>
+                          <input value={brandQuery} onChange={(event) => setBrandQuery(event.target.value)} placeholder="Поиск" className="mt-1 w-full shrink-0 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400" />
+                          <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                            {brandOptions.filter((name) => name.toLowerCase().includes(brandQuery.trim().toLowerCase())).length === 0 && <p className="px-3 py-2 text-sm text-slate-400">Ничего не найдено</p>}
+                            {brandOptions.filter((name) => name.toLowerCase().includes(brandQuery.trim().toLowerCase())).map((name) => (
+                              <button key={name} type="button" onClick={() => toggleDraft('brand', name)} className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${(filterDraft.brand ?? []).includes(name) ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}>
+                                {name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="flex min-h-0 w-[40%] min-w-0 flex-col overflow-hidden p-4">
+                          <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Результат: {visibleProducts.length + plainAvailable.length}</label>
+                          <input value={filterQuery} onChange={(event) => setFilterQuery(event.target.value)} placeholder={reportView === 'summary' ? 'Любые символы' : 'Название, артикул или баркод'} className="mt-1 w-full shrink-0 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400" />
+                          <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                            {visibleProducts.length === 0 && plainAvailable.length === 0 && <p className="px-3 py-2 text-sm text-slate-400">Ничего не найдено</p>}
+                            {visibleProducts.map((item) => (
+                              <div key={item.key} className="flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2 text-left last:border-0">
+                                <FilterProductLine photo={photoByNm[item.nmId] ?? null} title={item.title} nmId={item.nmId} seller={item.seller} barcode={item.barcode} size={item.size} />
+                              </div>
+                            ))}
+                            {plainAvailable.map((item) => (
+                              <div key={`${item.columnId}:${item.id}`} className="flex w-full flex-col border-b border-slate-100 px-3 py-2 text-left last:border-0">
+                                <span className="min-w-0 truncate text-sm font-medium text-slate-800">{item.label}</span>
+                                {needle && <span className="truncate text-xs text-slate-400">{item.columnLabel}</span>}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </Modal>
+                  )
+                })()}
                 {reportView !== 'summary' && (
-                  <FinanceReportSheets kind={reportView} rows={sheetRows} currency={currency} loading={sheetLoading} error={sheetError} hidden={hiddenColumns[reportView]} photos={photoByNm} adByNm={adByNm} summaryByNm={summaryByNm} summaryMeta={summaryMeta} storageWeights={storageWeights} storageDays={storageDays} storageDocumentCents={check.detail?.storage ?? check.header?.storage ?? null} adNote={adNote} detailPage={detailPage} detailTotal={detailTotal} onDetailPage={setDetailPage} />
+                  <FinanceReportSheets kind={reportView} rows={sheetRows} visible={(row) => passesFilter(row, filters[reportView], currency, catalogByNm)} currency={currency} loading={sheetLoading} error={sheetError} hidden={hiddenColumns[reportView]} photos={photoByNm} adByNm={adByNm} summaryByNm={summaryByNm} summaryMeta={summaryMeta} storageWeights={storageWeights} storageDays={storageDays} storageDocumentCents={check.detail?.storage ?? check.header?.storage ?? null} adNote={adNote} detailPage={detailPage} detailTotal={detailTotal} onDetailPage={setDetailPage} />
                 )}
                 {reportView === 'summary' && <div className="min-h-0 flex-1 overflow-auto">
                 <div className="mt-3 grid grid-cols-2 items-start gap-x-10">
@@ -930,7 +1261,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                         </tr>
                       </thead>
                       <tbody>
-                        {side[0].key === 'retail' && (
+                        {side[0].key === 'retail' && showSummary('before_spp') && (
                           <tr className="text-slate-700">
                             <td className="py-1.5 pr-3">Продажа без вычета СПП</td>
                             {!settled && <td />}
@@ -938,7 +1269,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                             {!settled && <td />}
                           </tr>
                         )}
-                        {side[0].key === 'retail' && (
+                        {side[0].key === 'retail' && showSummary('returns') && (
                           <tr className="text-slate-700">
                             <td className="py-1.5 pr-3">Возвраты</td>
                             {!settled && <td />}
@@ -946,7 +1277,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                             {!settled && <td />}
                           </tr>
                         )}
-                        {side[0].key === 'retail' && (
+                        {side[0].key === 'retail' && showSummary('revenue') && (
                           <tr className="text-slate-700">
                             <td className="py-1.5 pr-3">Выручка без вычета СПП</td>
                             {!settled && <td />}
@@ -954,7 +1285,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                             {!settled && <td />}
                           </tr>
                         )}
-                        {side[0].key === 'retail' && (
+                        {side[0].key === 'retail' && showSummary('spp') && (
                           <tr className="text-slate-700">
                             <td className="py-1.5 pr-3">СПП</td>
                             {!settled && <td />}
@@ -964,13 +1295,13 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                         )}
                         {side.map((line) => (
                           <Fragment key={line.key}>
-                            <tr className="text-slate-700">
+                            {showSummary(line.key) && <tr className="text-slate-700">
                               <td className="py-1.5 pr-3">{line.label}</td>
                               {!settled && <td className="py-1.5 text-right">{money(check.header?.[line.key], currency)}</td>}
                               <td className="py-1.5 text-right">{line.key === 'retail' && pieces(check.sale_qty) ? `${money(check.detail?.[line.key], currency)} / ${pieces(check.sale_qty)}` : money(check.detail?.[line.key], currency)}</td>
                               {!settled &&                               <td className="py-1.5 text-right">{money(check.diff?.[line.key], currency)}</td>}
-                            </tr>
-                            {line.key === 'retail' && (
+                            </tr>}
+                            {line.key === 'retail' && showSummary('commission') && (
                               <tr className="text-slate-700">
                                 <td className="py-1.5 pr-3">Комиссия</td>
                                 {!settled && <td />}
@@ -978,7 +1309,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                                 {!settled && <td />}
                               </tr>
                             )}
-                            {line.key === 'retail' && (
+                            {line.key === 'retail' && showSummary('acquiring') && (
                               <tr className="text-slate-700">
                                 <td className="py-1.5 pr-3">Эквайринг</td>
                                 {!settled && <td />}
@@ -986,7 +1317,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                                 {!settled && <td />}
                               </tr>
                             )}
-                            {line.key === 'deduction' && deductionLines && deductionLines.reportId === check.report_id && deductionLines.lines.map((item) => (
+                            {line.key === 'deduction' && deductionLines && deductionLines.reportId === check.report_id && deductionLines.lines.filter((item) => showSummary(`deduction:${item.label}`)).map((item) => (
                               <tr key={item.label} className="text-slate-500">
                                 <td className="py-1 pl-6 pr-3">{item.label}</td>
                                 {!settled && <td />}
@@ -1001,21 +1332,21 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
                   ))}
                 </div>
                 <div className="mt-2 border-t border-slate-200 pt-1 text-sm">
-                  <div className="flex items-baseline justify-between py-1.5 font-medium text-slate-900">
+                  {showSummary('bank') && <div className="flex items-baseline justify-between py-1.5 font-medium text-slate-900">
                     <span>Итого к оплате</span>
                     <span className="flex gap-8">
                       {!settled && <span>{money(check.header?.bank, currency)}</span>}
                       <span>{money(check.detail?.bank, currency)}</span>
                       {!settled && <span>{money(check.diff?.bank, currency)}</span>}
                     </span>
-                  </div>
-                  {matched && profitCost && profitCost.reportId === check.report_id && (
+                  </div>}
+                  {showSummary('cost') && matched && profitCost && profitCost.reportId === check.report_id && (
                     <div className="flex items-baseline justify-between py-1.5 font-medium text-slate-900">
                       <span>Общая себестоимость</span>
                       <span>{money(profitCost.cost, currency)}</span>
                     </div>
                   )}
-                  {matched && profitCost && profitCost.reportId === check.report_id && (
+                  {showSummary('profit') && matched && profitCost && profitCost.reportId === check.report_id && (
                     <div className="flex items-baseline justify-between py-1.5 font-semibold text-slate-900">
                       <span>Чистая прибыль</span>
                       <span>{money(minusCents(check.header.bank, profitCost.cost), currency)}</span>

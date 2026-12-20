@@ -20,6 +20,17 @@ interface ProductsPageProps {
   onStoreChange: (id: string) => void
 }
 
+function dimensionText(value: number | null | undefined): string {
+  return value == null ? '—' : String(value)
+}
+
+function litersText(value: number | string | null | undefined): string {
+  if (value == null || value === '') return '—'
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return '—'
+  return String(amount).replace('.', ',')
+}
+
 function formatSyncTime(iso: string): string {
   const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
   if (diff < 60) return 'только что'
@@ -665,6 +676,10 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
                   <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">Предмет</th>
                   <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">Категория</th>
                   <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">Себестоимость</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">Длина, см</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">Ширина, см</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">Высота, см</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500">Литраж, л</th>
                 </tr>
               </thead>
               {orderedProducts.map((product) => {
@@ -724,10 +739,14 @@ export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStore
                       <td className="px-4 py-3 text-xs text-slate-400">{product.category ?? '—'}</td>
                       <td className="px-4 py-3 text-xs text-slate-400">{(product as any).category_parent ?? '—'}</td>
                       <td className="px-4 py-3 text-xs text-slate-600">{product.cost_price == null ? '—' : String(product.cost_price)}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{dimensionText(product.length_cm)}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{dimensionText(product.width_cm)}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{dimensionText(product.height_cm)}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{litersText(product.volume_liters)}</td>
                     </tr>
                     {/* Строки размеров с анимацией (grid-trick как в логистике) */}
                     <tr>
-                      <td className="p-0" colSpan={12}>
+                      <td className="p-0" colSpan={16}>
                         <div
                           style={{
                             display: 'grid',

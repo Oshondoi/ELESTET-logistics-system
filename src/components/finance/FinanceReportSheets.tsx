@@ -370,13 +370,14 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                   </div>
                 </td>
               )}
-              {withSize && !hide.has('tech_size') && <td className={`py-1.5 text-center ${grid(!hide.has('article') ? false : true)} ${pin('tech_size')}`}><div className="flex justify-center">{row.storage_only ? <StorageOnlyNote /> : (row.tech_size || '—')}</div></td>}
-              {withSize && !hide.has('barcode') && <td className={`py-1.5 text-center ${grid(hide.has('article') && hide.has('tech_size'))} ${pin('barcode')}`}><div className="flex justify-center">{row.barcode || (row.storage_only ? <StorageOnlyNote /> : '—')}</div></td>}
+              {withSize && !hide.has('tech_size') && <td className={`py-1.5 text-center ${grid(!hide.has('article') ? false : true)} ${pin('tech_size')}`}><div className="flex justify-center">{rowGap(row) === 'storage' ? <GapNote gap="storage" /> : (row.tech_size || '—')}</div></td>}
+              {withSize && !hide.has('barcode') && <td className={`py-1.5 text-center ${grid(hide.has('article') && hide.has('tech_size'))} ${pin('barcode')}`}><div className="flex justify-center">{row.barcode || (rowGap(row) === 'storage' ? <GapNote gap="storage" /> : '—')}</div></td>}
               {groupColumns.map((column, index) => {
                 const split = Boolean((column.kind === 'pair' || column.kind === 'legs') && column.amountKey) || column.kind === 'share' || (column.key === 'ad_summary_cents' && adMerged)
                 const cellClass = `py-1.5 text-center whitespace-nowrap ${split ? pairGrid(textColumns.length === 0 && index === 0) : grid(textColumns.length === 0 && index === 0)}`
-                if (row.storage_only && column.key !== 'storage_cents') {
-                  return <td key={column.key} className={cellClass}><div className="flex justify-center"><StorageOnlyNote /></div></td>
+                const gap = rowGap(row)
+                if (gap && !gapKeepsValue(gap, column.key)) {
+                  return <td key={column.key} className={cellClass}><div className="flex justify-center"><GapNote gap={gap} /></div></td>
                 }
                 const info = compensation && (column.key === 'net_qty' || column.key === 'commission_cents') ? <CompensationInfo row={row} currency={currency} /> : null
                 const notes = netSaleNotes(row)
@@ -394,7 +395,8 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                 if (column.key === 'ad_summary_cents' && adMerged) {
                   return <td key={column.key} className={cellClass}><div className="flex justify-center">{splitBox(money(row.ad_summary_cents, currency), money(row.ad_cents, currency), 'ad_summary_cents', splitWidths['row:ad_summary_cents'])}</div></td>
                 }
-                return <td key={column.key} className={cellClass}><div className="flex items-center justify-center gap-1">{show(row, column)}{netInfo}</div></td>
+                const penaltyInfo = column.key === 'penalty_cents' && rowMoney(row.penalty_cents) !== 0n ? <PenaltyInfo row={row} currency={currency} /> : null
+                return <td key={column.key} className={cellClass}><div className="flex items-center justify-center gap-1">{show(row, column)}{netInfo}{penaltyInfo}</div></td>
               })}
             </tr>
             )
@@ -543,6 +545,23 @@ const DETAIL_COLUMNS: { id: string; label: string; kind: 'text' | 'money' | 'dat
   { id: 'fixTariffDateTo', label: 'Фиксация тарифа по', kind: 'date' },
 ]
 
+export const reportCellText = (row: FinanceSheetRow, columnId: string, currency: string) => {
+  if (columnId === 'article') return row.nm_id || row.article || '—'
+  const gap = rowGap(row)
+  if (columnId === 'tech_size') return gap === 'storage' ? gapLines(gap).join(' ') : (row.tech_size || '—')
+  if (columnId === 'barcode') return row.barcode || (gap === 'storage' ? gapLines(gap).join(' ') : '—')
+  const detail = DETAIL_COLUMNS.find((column) => column.id === columnId)
+  if (detail) return detailCell(row, detail, currency)
+  const group = GROUP_HEAD.find((column) => column.key === columnId)
+  if (!group) return rawText((row as Record<string, unknown>)[columnId])
+  if (gap && !gapKeepsValue(gap, group.key)) return gapLines(gap).join(' ')
+  if (group.kind === 'pair' && group.amountKey) return `${money(row[group.amountKey] as string | null, currency)} · ${qty(row[group.key] as string | null)} шт`
+  if (group.kind === 'legs' && group.amountKey) return `${money(row[group.amountKey] as string | null, currency)} · ${money(row[group.key] as string | null, currency)}`
+  if (group.kind === 'pct') return pct(row.buyout_pct)
+  if (group.kind === 'qty') return qty(row[group.key] as string | null)
+  return money(row[group.key] as string | null, currency)
+}
+
 const detailCell = (row: FinanceSheetRow, column: (typeof DETAIL_COLUMNS)[number], currency: string) => {
   const value = (row as Record<string, unknown>)[column.id]
   if (column.kind === 'money') return rawMoney(value, currency)
@@ -633,18 +652,55 @@ const shareByNm = (rows: FinanceSheetRow[], kind: FinanceSheetKind, byNm: Record
   return shares
 }
 
-const storageOnlyRow = (nm: string, barcode: string | null, cents: bigint): FinanceSheetRow => ({
-  nm_id: nm,
-  barcode,
-  article: nm,
-  storage_cents: cents.toString(),
-  storage_only: true,
-})
+type RowGap = 'storage' | 'logistics' | 'both' | 'penalty'
 
-const StorageOnlyNote = () => (
+const rowMoney = (value?: string | null) => {
+  try { return BigInt(value || '0') } catch { return 0n }
+}
+
+const rowGap = (row: FinanceSheetRow): RowGap | null => {
+  const sale = rowMoney(row.sold_qty) !== 0n || rowMoney(row.sold_amount_cents) !== 0n
+  const returned = rowMoney(row.return_qty) !== 0n || rowMoney(row.return_amount_cents) !== 0n
+  const other = rowMoney(row.compensation_qty) !== 0n
+    || rowMoney(row.compensation_cents) !== 0n
+    || rowMoney(row.for_pay_cents) !== 0n
+    || rowMoney(row.ad_cents) !== 0n
+    || rowMoney(row.ad_summary_cents) !== 0n
+    || rowMoney(row.cost_cents) !== 0n
+  if (sale || returned || other) return null
+  const logistics = rowMoney(row.logistics_cents) !== 0n
+    || rowMoney(row.logistics_from_cents) !== 0n
+    || rowMoney(row.logistics_to_cents) !== 0n
+    || rowMoney(row.logistics_from_qty) !== 0n
+    || rowMoney(row.logistics_to_qty) !== 0n
+  const storage = row.storage_only === true || rowMoney(row.storage_cents) !== 0n
+  const penalty = rowMoney(row.penalty_cents) !== 0n
+  if (penalty && !logistics && !storage) return 'penalty'
+  if (penalty) return null
+  if (row.storage_only) return 'storage'
+  if (storage && logistics) return 'both'
+  if (logistics) return 'logistics'
+  return null
+}
+
+const gapKeepsValue = (gap: RowGap, columnKey: string) => {
+  if (gap === 'penalty') return columnKey === 'penalty_cents'
+  if (columnKey === 'storage_cents') return gap !== 'logistics'
+  if (columnKey === 'logistics_to_cents' || columnKey === 'logistics_sum_qty') return gap === 'logistics' || gap === 'both'
+  return false
+}
+
+const gapLines = (gap: RowGap) => gap === 'both'
+  ? ['Данные только за:', 'Логистику и хранение']
+  : gap === 'logistics'
+    ? ['Данные только за:', 'Логистику']
+    : gap === 'penalty'
+      ? ['Данные только за:', 'штраф']
+      : ['Товара нет в отчёте', 'Данные только за хранение']
+
+const GapNote = ({ gap }: { gap: RowGap }) => (
   <div className="mx-auto w-max text-center text-xs leading-4">
-    <div className="whitespace-nowrap">Товара нет в отчёте</div>
-    <div className="whitespace-nowrap">Есть только хранение</div>
+    {gapLines(gap).map((line) => <div key={line} className="whitespace-nowrap">{line}</div>)}
   </div>
 )
 
@@ -829,6 +885,78 @@ const CompensationInfo = ({ row, currency }: { row: FinanceSheetRow; currency: s
   )
 }
 
+const PenaltyInfo = ({ row, currency }: { row: FinanceSheetRow; currency: string }) => {
+  const lines = Array.isArray(row.penalty_lines) ? row.penalty_lines : []
+  const anchor = useRef<HTMLSpanElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [box, setBox] = useState<{ left: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const place = () => {
+      const icon = anchor.current?.getBoundingClientRect()
+      const tip = pop.current
+      if (!icon || !tip) return
+      const next = placeCompensation(icon, tip.offsetWidth, tip.offsetHeight)
+      setBox((prev) => prev && prev.left === next.left && prev.top === next.top ? prev : next)
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, lines.length])
+  return (
+    <span
+      ref={anchor}
+      className="inline-flex shrink-0"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => { setOpen(false); setBox(null) }}
+    >
+      <span className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-slate-800 font-serif text-[11px] italic leading-none text-white">i</span>
+      {open && createPortal(
+        <div
+          ref={pop}
+          className="pointer-events-none fixed z-[80] w-max max-h-[calc(100vh-16px)] overflow-hidden rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
+          style={{ left: box?.left ?? 0, top: box?.top ?? 0, visibility: box ? 'visible' : 'hidden' }}
+        >
+          <span className="block whitespace-nowrap">Штрафы по артикулам:</span>
+          <span className="block whitespace-nowrap">Сумма штрафа: {money(row.penalty_cents, currency)}, Кол-во штрафа: {lines.length}</span>
+          {lines.length > 0 && (
+            <table className="mt-1 w-full min-w-36 border-collapse">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="border-b border-slate-200 py-0.5 pr-2 text-left font-medium">Обоснование</th>
+                  <th className="border-b border-slate-200 py-0.5 text-right font-medium">Размер штрафа</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((line, index) => (
+                  <tr key={`${line.reason ?? ''}-${line.cents ?? ''}-${index}`}>
+                    <td className="py-0.5 pr-2 text-left">{line.reason || '—'}</td>
+                    <td className="py-0.5 text-right tabular-nums">{money(String(line.cents ?? '0'), currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>,
+        document.body,
+      )}
+    </span>
+  )
+}
+
+const storageOnlyRow = (nm: string, barcode: string | null, cents: bigint): FinanceSheetRow => ({
+  nm_id: nm,
+  barcode,
+  article: nm,
+  storage_cents: cents.toString(),
+  storage_only: true,
+})
+
 const addMissingStorage = (rows: FinanceSheetRow[], kind: FinanceSheetKind, byBarcode: Map<string, bigint>, byNm: Map<string, bigint>) => {
   if (kind === 'barcode') {
     const have = new Set(rows.map((row) => `${row.nm_id ?? ''}\t${row.barcode ?? ''}`))
@@ -837,7 +965,7 @@ const addMissingStorage = (rows: FinanceSheetRow[], kind: FinanceSheetKind, byBa
       if (cents === 0n || have.has(key)) return
       const [nm, barcode] = key.split('\t')
       if (!nm) return
-      extra.push(storageOnlyRow(nm, barcode, cents))
+      extra.push(storageOnlyRow(nm, barcode || null, cents))
     })
     return extra.length ? [...rows, ...extra] : rows
   }
@@ -929,6 +1057,9 @@ const applyStorage = (rows: FinanceSheetRow[], kind: FinanceSheetKind, weights: 
   return addMissingStorage(placed, kind, byBarcode, byNm)
 }
 
+export const financeSheetWithStorage = (rows: FinanceSheetRow[], kind: FinanceSheetKind, weights: FinanceStorageWeight[] | null, documentCents: string | null, days: FinanceStorageDay[] | null) =>
+  applyStorage(rows, kind, weights, documentCents, days)
+
 const applyAds = (rows: FinanceSheetRow[], kind: FinanceSheetKind, adByNm: Record<string, string> | null, summaryByNm: Record<string, string> | null) => {
   if (kind === 'detail') return rows
   const summaryShares = shareByNm(rows, kind, summaryByNm)
@@ -976,6 +1107,7 @@ export const FinanceReportSheets = ({
   detailPage = 1,
   detailTotal = 0,
   onDetailPage,
+  visible,
 }: {
   kind: FinanceSheetKind
   rows: FinanceSheetRow[]
@@ -994,16 +1126,19 @@ export const FinanceReportSheets = ({
   detailPage?: number
   detailTotal?: number
   onDetailPage?: (page: number) => void
+  visible?: (row: FinanceSheetRow) => boolean
 }) => {
   if (kind === 'detail') {
     const pageSize = 100
     const pages = Math.max(1, Math.ceil(detailTotal / pageSize))
+    const shown = visible ? rows.filter(visible) : rows
     if (loading && !rows.length) return <p className="mt-3 text-sm text-slate-500">Считаем строки отчёта…</p>
     if (error && !rows.length) return <p className="mt-3 text-sm text-red-600">{error}</p>
     if (!loading && !rows.length) return <p className="mt-3 text-sm text-slate-500">В этом отчёте нет строк.</p>
+    if (!shown.length) return <p className="mt-3 text-sm text-slate-500">Ничего не найдено</p>
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <DetailTable rows={rows} currency={currency} hidden={hidden} />
+        <DetailTable rows={shown} currency={currency} hidden={hidden} />
         <div className="mt-3 flex shrink-0 items-center gap-3 text-sm text-slate-600">
           <button type="button" className="elestet-btn elestet-btn-compact is-quiet" disabled={loading || detailPage <= 1} onClick={() => onDetailPage?.(detailPage - 1)}>Назад</button>
           <span>Страница {detailPage} из {pages} · {detailTotal.toLocaleString('ru-RU')} строк</span>
@@ -1016,8 +1151,10 @@ export const FinanceReportSheets = ({
   }
   if (loading) return <p className="mt-3 text-sm text-slate-500">Считаем строки отчёта…</p>
   if (error) return <p className="mt-3 text-sm text-red-600">{error}</p>
-  if (!rows.length) return <p className="mt-3 text-sm text-slate-500">В этом отчёте нет строк.</p>
+  if (!rows.length && storageWeights == null) return <p className="mt-3 text-sm text-slate-500">В этом отчёте нет строк.</p>
   const prepared = applyStorage(applyAds(rows, kind, adByNm, summaryByNm), kind, storageWeights, storageDocumentCents, storageDays)
+  if (!prepared.length) return <p className="mt-3 text-sm text-slate-500">В этом отчёте нет строк.</p>
+  const shown = visible ? prepared.filter(visible) : prepared
   const summaryNote = (() => {
     if (!summaryMeta || summaryByNm == null) return ''
     const document = BigInt(summaryMeta.documentCents || '0')
@@ -1039,9 +1176,10 @@ export const FinanceReportSheets = ({
     if (document === placed) return ''
     return `Хранение: на листе ${money(placed.toString(), currency)}, на сводке ${money(document.toString(), currency)}.`
   })()
+  if (!shown.length) return <p className="mt-3 text-sm text-slate-500">Ничего не найдено</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <GroupTable rows={prepared} currency={currency} withSize={kind === 'barcode'} hidden={hidden} photos={photos} />
+      <GroupTable rows={shown} currency={currency} withSize={kind === 'barcode'} hidden={hidden} photos={photos} />
       {summaryNote && <p className="mt-2 shrink-0 text-sm text-slate-500">{summaryNote}</p>}
       {storageNote && <p className="mt-2 shrink-0 text-sm text-slate-500">{storageNote}</p>}
     </div>

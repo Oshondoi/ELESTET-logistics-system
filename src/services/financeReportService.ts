@@ -129,6 +129,11 @@ export interface FinanceCompensationLine {
   cents?: string | number | null
 }
 
+export interface FinancePenaltyLine {
+  reason?: string | null
+  cents?: string | number | null
+}
+
 export interface FinanceSheetRow {
   article?: string
   title?: string
@@ -163,6 +168,7 @@ export interface FinanceSheetRow {
   sold_amount_cents?: string | null
   return_amount_cents?: string | null
   penalty_cents?: string | null
+  penalty_lines?: FinancePenaltyLine[] | null
   buyout_pct?: string | null
   delivery_qty?: string | null
   ad_cents?: string | null
@@ -536,14 +542,26 @@ export const savePaidStorage = async (storeId: string, dateFrom: string, dateTo:
   }
 }
 
+export type FinanceCatalogItem = { name: string; vendor: string; barcodes: string[]; brand: string; subject: string }
+
+const textList = (value: unknown) => Array.isArray(value) ? value.map((item) => String(item ?? '').trim()).filter((item) => item && item !== '—') : []
+
 export const financeProductPhotos = async (storeId: string) => {
-  if (!supabase) return {}
-  const { data, error } = await supabase.from('products').select('nm_id,photos').eq('store_id', storeId)
+  const empty = { photos: {} as Record<string, string>, catalog: {} as Record<string, FinanceCatalogItem> }
+  if (!supabase) return empty
+  const { data, error } = await supabase.from('products').select('nm_id,name,vendor_code,brand,category,barcodes,photos,sizes').eq('store_id', storeId)
   if (error) throw new Error(error.message)
   const photos: Record<string, string> = {}
+  const catalog: Record<string, FinanceCatalogItem> = {}
   for (const row of data ?? []) {
+    if (row.nm_id == null) continue
+    const nm = String(row.nm_id)
     const url = kizPhotoUrl(row.photos)
-    if (row.nm_id != null && url) photos[String(row.nm_id)] = url
+    if (url) photos[nm] = url
+    const barcodes = new Set(textList(row.barcodes))
+    const sizes = Array.isArray(row.sizes) ? row.sizes as Array<{ skus?: unknown }> : []
+    sizes.forEach((size) => textList(size?.skus).forEach((sku) => barcodes.add(sku)))
+    catalog[nm] = { name: row.name ?? '', vendor: row.vendor_code ?? '', barcodes: [...barcodes], brand: row.brand ?? '', subject: row.category ?? '' }
   }
-  return photos
+  return { photos, catalog }
 }

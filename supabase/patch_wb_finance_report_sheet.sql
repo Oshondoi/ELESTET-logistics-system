@@ -151,6 +151,8 @@ begin
         else 0
       end as return_amount_cents,
       public.wb_money_cents(raw->>'penalty') as penalty_cents,
+      coalesce(nullif(btrim(raw->>'bonusTypeName'), ''), nullif(btrim(raw->>'sellerOperName'), ''), 'Штраф') as penalty_reason,
+      rrd_id,
       coalesce(nullif(raw->>'deliveryAmount', ''), '0')::numeric as delivery_qty,
       case
         when raw->>'docTypeName' = 'Продажа' then abs(coalesce(nullif(raw->>'quantity', ''), '0')::numeric)
@@ -221,6 +223,16 @@ begin
       coalesce(sum(sold_amount_cents), 0) as sold_amount_cents,
       coalesce(sum(return_amount_cents), 0) as return_amount_cents,
       coalesce(sum(penalty_cents), 0) as penalty_cents,
+      coalesce(
+        jsonb_agg(
+          jsonb_build_object(
+            'reason', penalty_reason,
+            'cents', penalty_cents
+          )
+          order by rrd_id
+        ) filter (where penalty_cents <> 0),
+        '[]'::jsonb
+      ) as penalty_lines,
       coalesce(sum(delivery_qty), 0) as delivery_qty,
       sum(round(unit_price * 100) * piece_qty) filter (where unit_price is not null) as cost_cents
     from line_price
@@ -275,6 +287,7 @@ begin
     'acquiring_cents', acquiring_cents::bigint::text,
     'after_logistics_cents', (for_pay_cents - logistics_cents)::bigint::text,
     'penalty_cents', penalty_cents::bigint::text,
+    'penalty_lines', penalty_lines,
     'delivery_qty', delivery_qty::bigint::text,
     'buyout_pct', case
       when delivery_qty = 0 then null

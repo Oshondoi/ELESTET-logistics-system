@@ -16,6 +16,10 @@ export interface Product {
   composition: string | null;
   country: string | null;
   barcodes: string[];
+  length_cm: number | null;
+  width_cm: number | null;
+  height_cm: number | null;
+  volume_liters: number | string | null;
   photos: unknown | null;
   sizes: unknown | null;
   raw_data: unknown | null;

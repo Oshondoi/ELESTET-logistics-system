@@ -132,6 +132,11 @@ function transformCard(card: any, storeId: string, accountId: string, subjectMap
 
   const subjectName = (card.subjectName as string | undefined) ?? null
   const subjectInfo = subjectName ? subjectMap.get(subjectName) ?? null : null
+  const sideCm = (value: unknown): number | null => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null
+    return Math.trunc(value)
+  }
+  const dimensions = card.dimensions ?? {}
 
   return {
     account_id: accountId,
@@ -147,6 +152,9 @@ function transformCard(card: any, storeId: string, accountId: string, subjectMap
     composition: getChar(['Состав', 'Состав материала']),
     country: getChar(['Страна производства', 'Страна изготовления', 'Страна']),
     barcodes,
+    length_cm: sideCm(dimensions.length),
+    width_cm: sideCm(dimensions.width),
+    height_cm: sideCm(dimensions.height),
     photos: card.photos ?? null,
     sizes: card.sizes ?? null,
     raw_data: card,
@@ -234,6 +242,22 @@ Deno.serve(async (req: Request) => {
 
       if (upsertErr) throw upsertErr
     }
+
+    // Бренд и предмет: новое имя добавляется, уже записанное не перезаписывается.
+    const names = (values: Array<string | null>) => [...new Set(values.map((value) => (value ?? '').trim()).filter(Boolean))]
+    const remember = async (table: 'product_brands' | 'product_subjects', list: string[]) => {
+      for (let i = 0; i < list.length; i += BATCH_SIZE) {
+        const batch = list.slice(i, i + BATCH_SIZE).map((name) => ({
+          account_id: store.account_id,
+          store_id: store.id,
+          name,
+        }))
+        const { error } = await adminClient.from(table).upsert(batch, { onConflict: 'store_id,name', ignoreDuplicates: true })
+        if (error) console.error(`${table}: ${error.message}`)
+      }
+    }
+    await remember('product_brands', names(rows.map((row) => row.brand)))
+    await remember('product_subjects', names(rows.map((row) => row.category)))
 
     // ── Логируем успех ────────────────────────────────────────────
     await adminClient.from('store_sync_log').insert({

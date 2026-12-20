@@ -11,6 +11,7 @@ const PRODUCT_LIST_COLUMNS = [
   'brand', 'category', 'category_parent', 'color', 'composition', 'country',
   'barcodes', 'photos', 'sizes', 'synced_at', 'created_at',
 ].join(',')
+const PRODUCT_DIMENSION_COLUMNS = 'length_cm,width_cm,height_cm,volume_liters'
 
 /** Получить товары магазина. Полный ответ WB не тащим: из-за него список на сайте не успевает открыться. */
 export const fetchProducts = async (storeId: string, options?: { raw?: boolean }): Promise<Product[]> => {
@@ -18,16 +19,28 @@ export const fetchProducts = async (storeId: string, options?: { raw?: boolean }
   // Generated types lag behind cost_price and category_parent.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = supabase as any
-  const columns = options?.raw ? `${PRODUCT_LIST_COLUMNS},raw_data` : PRODUCT_LIST_COLUMNS
+  const baseColumns = options?.raw ? `${PRODUCT_LIST_COLUMNS},raw_data` : PRODUCT_LIST_COLUMNS
+  let columns = `${baseColumns},${PRODUCT_DIMENSION_COLUMNS}`
   const pageSize = 1000
   const rows: Product[] = []
   for (let from = 0; ; from += pageSize) {
-    const { data, error } = await db
+    let { data, error } = await db
       .from('products')
       .select(columns)
       .eq('store_id', storeId)
       .order('nm_id', { ascending: true })
       .range(from, from + pageSize - 1)
+    if (error && columns !== baseColumns && /length_cm|width_cm|height_cm|volume_liters/.test(error.message ?? '')) {
+      columns = baseColumns
+      const retry = await db
+        .from('products')
+        .select(columns)
+        .eq('store_id', storeId)
+        .order('nm_id', { ascending: true })
+        .range(from, from + pageSize - 1)
+      data = retry.data
+      error = retry.error
+    }
     if (error) throw error
     const batch = (data ?? []) as Product[]
     batch.forEach((product) => {
@@ -95,4 +108,24 @@ export const triggerSync = async (storeId: string): Promise<SyncResult> => {
   // Функция всегда возвращает 200; ошибка кладётся в data.error
   if (data.error) throw new Error(data.error)
   return data as SyncResult
+}
+
+/** Готовые списки бренда и предмета магазина. Состав товаров для этого не читается. */
+export const fetchStoreBrandSubject = async (storeId: string): Promise<{ brands: string[]; subjects: string[] }> => {
+  const empty = { brands: [] as string[], subjects: [] as string[] }
+  if (!supabase) return empty
+  const db = supabase as unknown as {
+    from: (table: string) => {
+      select: (columns: string) => {
+        eq: (column: string, value: string) => Promise<{ data: Array<{ name: string }> | null; error: { message: string } | null }>
+      }
+    }
+  }
+  const [brands, subjects] = await Promise.all([
+    db.from('product_brands').select('name').eq('store_id', storeId),
+    db.from('product_subjects').select('name').eq('store_id', storeId),
+  ])
+  if (brands.error || subjects.error) return empty
+  const sort = (rows: Array<{ name: string }> | null) => (rows ?? []).map((row) => row.name).filter(Boolean).sort((left, right) => left.localeCompare(right, 'ru'))
+  return { brands: sort(brands.data), subjects: sort(subjects.data) }
 }
