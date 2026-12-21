@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import type { Store } from '../../types'
 import { fetchGtinLinkFaces } from '../../services/kizLinkService'
 import { printGtinsOnPage } from '../../services/kizCacheService'
+import { normalizeKizCode } from '../../lib/kizCode'
 import { Modal } from '../ui/Modal'
 import { PhotoThumb } from '../ui/PhotoThumb'
 import { TEKSHER_TYPE_FILTERS, teksherTypeLabel } from '../../lib/teksherLabels'
@@ -72,6 +73,7 @@ interface Shipment {
   submitted_at: string | null
   completed_at: string | null
   archived_at?: string | null
+  source_snapshot?: Record<string, unknown> | null
 }
 
 interface Issue {
@@ -310,6 +312,73 @@ async function loadOperationGtins(storeId: string, operationIds: string[]): Prom
   return merged
 }
 
+function printCodeKey(gtin: string, serial: string) {
+  const digits = gtin.replace(/\D/g, '')
+  const code = serial.trim()
+  return digits && code ? `${digits}:${code}` : ''
+}
+
+function snapshotOperationIds(snapshot: unknown) {
+  const row = snapshot && typeof snapshot === 'object' ? snapshot as Record<string, unknown> : {}
+  const ids = new Set<string>()
+  const one = String(row.operation_id ?? '').trim()
+  if (one) ids.add(one)
+  if (Array.isArray(row.operation_ids)) {
+    for (const value of row.operation_ids) {
+      const id = String(value ?? '').trim()
+      if (id) ids.add(id)
+    }
+  }
+  return ids
+}
+
+async function loadOperationsWithDocument(storeId: string, operationIds: string[], shipments: Shipment[]): Promise<Record<string, boolean>> {
+  const ids = [...new Set(operationIds.map((id) => id.trim()).filter(Boolean))]
+  const result: Record<string, boolean> = {}
+  for (const id of ids) result[id] = false
+  if (!supabase || ids.length === 0) return result
+  const live = shipments.filter((shipment) => !shipment.archived_at && shipment.status !== 'cancelled' && shipment.status !== 'rejected')
+  const marked = new Set<string>()
+  for (const shipment of live) {
+    for (const id of snapshotOperationIds(shipment.source_snapshot)) marked.add(id)
+  }
+  const usedCodes = new Set<string>()
+  const usedIdentity = new Set<string>()
+  const liveIds = live.map((shipment) => shipment.id)
+  for (let index = 0; index < liveIds.length; index += 80) {
+    const chunk = liveIds.slice(index, index + 80)
+    for (let from = 0; from < 200000; from += 1000) {
+      const { data, error } = await (supabase as any).from('transgran_items').select('kiz_normalized,gtin,serial_number,source_snapshot').in('shipment_id', chunk).range(from, from + 999)
+      if (error) throw error
+      for (const row of (data ?? []) as Array<{ kiz_normalized?: string | null; gtin?: string | null; serial_number?: string | null; source_snapshot?: unknown }>) {
+        for (const id of snapshotOperationIds(row.source_snapshot)) marked.add(id)
+        const kiz = normalizeKizCode(String(row.kiz_normalized ?? ''))
+        if (kiz) usedCodes.add(kiz)
+        const identity = printCodeKey(String(row.gtin ?? ''), String(row.serial_number ?? ''))
+        if (identity) usedIdentity.add(identity)
+      }
+      if (!data || data.length < 1000) break
+    }
+  }
+  for (let index = 0; index < ids.length; index += 50) {
+    const chunk = ids.slice(index, index + 50)
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data, error } = await (supabase as any).from('kiz_print_codes').select('operation_id,gtin,serial,code').eq('store_id', storeId).in('operation_id', chunk).order('operation_id').range(from, from + 999)
+      if (error) throw error
+      for (const row of (data ?? []) as Array<{ operation_id?: string | null; gtin?: string | null; serial?: string | null; code?: string | null }>) {
+        const operationId = String(row.operation_id ?? '')
+        if (!operationId || result[operationId]) continue
+        const kiz = normalizeKizCode(String(row.code ?? ''))
+        const identity = printCodeKey(String(row.gtin ?? ''), String(row.serial ?? ''))
+        if ((kiz && usedCodes.has(kiz)) || (identity && usedIdentity.has(identity))) result[operationId] = true
+      }
+      if (!data || data.length < 1000) break
+    }
+  }
+  for (const id of ids) if (marked.has(id)) result[id] = true
+  return result
+}
+
 async function invoke(storeId: string, action: string, extra: Record<string, unknown> = {}) {
   if (!supabase) throw new Error('Supabase не инициализирован')
   const { data: { session } } = await supabase.auth.getSession()
@@ -465,6 +534,8 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const [pickerQuery, setPickerQuery] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [operationTypeFilterIds, setOperationTypeFilterIds] = useState<string[]>([])
+  const [documentCreatedOnly, setDocumentCreatedOnly] = useState(false)
+  const [operationsWithDocument, setOperationsWithDocument] = useState<Record<string, boolean>>({})
   const [shipmentChecks, setShipmentChecks] = useState<Record<string, DocumentCheck>>({})
   const [batchDocumentDate, setBatchDocumentDate] = useState('')
   const [batchShipmentDate, setBatchShipmentDate] = useState('')
@@ -490,6 +561,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     setSourceId('')
     setPickerOpen(false)
     setOperationTypeFilterIds([])
+    setDocumentCreatedOnly(false)
   }, [store.id])
 
   const refreshDocuments = useCallback(async () => {
@@ -572,6 +644,8 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
       setPrintGtinMap(operationCodes)
       setFboGtinMap(fboCodes)
       setFbsGtinMap(fbsCodes)
+      try { setOperationsWithDocument(await loadOperationsWithDocument(store.id, operationIds, loaded)) }
+      catch { setOperationsWithDocument({}) }
       if (connected) {
         try { const result = await invoke(store.id, 'product_groups'); setGroups(array(result.items).map(object) as Group[]) }
         catch { setGroups([]) }
@@ -807,6 +881,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     if (operationIds.includes(operation.operation_id)) return false
     const typeFilter = operationTypeFilter(operation.operation_type)
     if (operationTypeFilterIds.length > 0 && !operationTypeFilterIds.includes(typeFilter)) return false
+    if (documentCreatedOnly && !operationsWithDocument[operation.operation_id]) return false
     return matchesDetails(pickerText, [
       ...Object.values(operation),
       ...operationGtinList(operation),
@@ -819,6 +894,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     counts[entry.value] = printOperations.filter((operation) => !operationIds.includes(operation.operation_id) && operationTypeFilter(operation.operation_type) === entry.value).length
     return counts
   }, {} as Record<string, number>)
+  const documentCreatedCount = printOperations.filter((operation) => !operationIds.includes(operation.operation_id) && operationsWithDocument[operation.operation_id]).length
   const selectedFbo = fboSources.find((row) => row.id === sourceId) ?? null
   const selectedFbs = fbsSources.find((row) => row.wb_supply_id === sourceId) ?? null
   const visibleFbo = fboSources.filter((row) => row.id === sourceId ? false : matchesDetails(pickerText, [
@@ -836,7 +912,16 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     row.name || 'без названия',
     row.destination_name || 'склад не указан',
   ]))
-  const openPicker = () => { setPickerQuery(''); setOperationTypeFilterIds([]); setPickerOpen(true) }
+  const openPicker = () => {
+    setPickerQuery('')
+    setOperationTypeFilterIds([])
+    setDocumentCreatedOnly(false)
+    setPickerOpen(true)
+    if (sourceType !== 'operations') return
+    void loadOperationsWithDocument(store.id, printOperations.map((operation) => operation.operation_id), shipments)
+      .then(setOperationsWithDocument)
+      .catch(() => setOperationsWithDocument({}))
+  }
   const pickerButton = sourceType === 'operations'
     ? (selectedOperations.length > 0 ? `Операции: ${selectedOperations.length}` : 'Выбрать операции')
     : sourceType === 'fbo' && selectedFbo
@@ -1005,18 +1090,35 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
       <div className="flex min-h-0 flex-1">
         {sourceType === 'operations' && (
           <div className="flex w-[24%] min-w-0 flex-col overflow-hidden border-r border-slate-200 p-4">
-            <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Статус</label>
-            <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
-              {TEKSHER_TYPE_FILTERS.map((entry) => (
-                <button
-                  key={entry.value}
-                  type="button"
-                  onClick={() => setOperationTypeFilterIds((current) => current.includes(entry.value) ? current.filter((id) => id !== entry.value) : [...current, entry.value])}
-                  className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${operationTypeFilterIds.includes(entry.value) ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
-                >
-                  {entry.label} · {operationTypeCounts[entry.value] ?? 0}
-                </button>
-              ))}
+            <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Фильтр</label>
+            <div className="mt-2 flex min-h-0 flex-1 flex-col gap-3">
+              <div className="flex min-h-0 flex-1 flex-col">
+                <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Статус</label>
+                <div className="mt-1 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                  {TEKSHER_TYPE_FILTERS.map((entry) => (
+                    <button
+                      key={entry.value}
+                      type="button"
+                      onClick={() => setOperationTypeFilterIds((current) => current.includes(entry.value) ? current.filter((id) => id !== entry.value) : [...current, entry.value])}
+                      className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${operationTypeFilterIds.includes(entry.value) ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
+                    >
+                      {entry.label} · {operationTypeCounts[entry.value] ?? 0}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col">
+                <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Документы</label>
+                <div className="mt-1 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setDocumentCreatedOnly((current) => !current)}
+                    className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${documentCreatedOnly ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
+                  >
+                    Документ создан · {documentCreatedCount}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
