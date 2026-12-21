@@ -6,7 +6,7 @@ import { fetchGtinLinkFaces } from '../../services/kizLinkService'
 import { printGtinsOnPage } from '../../services/kizCacheService'
 import { Modal } from '../ui/Modal'
 import { PhotoThumb } from '../ui/PhotoThumb'
-import { teksherTypeLabel } from '../../lib/teksherLabels'
+import { TEKSHER_TYPE_FILTERS, teksherTypeLabel } from '../../lib/teksherLabels'
 
 function bishkekToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bishkek', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -71,6 +71,7 @@ interface Shipment {
   updated_at: string
   submitted_at: string | null
   completed_at: string | null
+  archived_at?: string | null
 }
 
 interface Issue {
@@ -356,11 +357,34 @@ function shownIssueLevel(issue: Issue): Issue['level'] {
   return issue.code === 'already_in_transgran' ? 'error' : issue.level
 }
 
-function shownItemLevel(item: Item): Item['validation_level'] {
+function shownItemLevel(item: Pick<Item, 'validation_level' | 'issues'>): Item['validation_level'] {
+  const issues = item.issues ?? []
   if (item.validation_level === 'unchecked') return 'unchecked'
-  if (item.validation_level === 'error' || item.issues.some((issue) => shownIssueLevel(issue) === 'error')) return 'error'
-  if (item.validation_level === 'warning' || item.issues.some((issue) => shownIssueLevel(issue) === 'warning')) return 'warning'
+  if (item.validation_level === 'error' || issues.some((issue) => shownIssueLevel(issue) === 'error')) return 'error'
+  if (item.validation_level === 'warning' || issues.some((issue) => shownIssueLevel(issue) === 'warning')) return 'warning'
   return item.validation_level
+}
+
+type DocumentCheck = 'unchecked' | 'ok' | 'warning' | 'error'
+
+function documentCheckLevel(items: Array<Pick<Item, 'validation_level' | 'issues'>>): DocumentCheck {
+  if (items.length === 0 || items.some((item) => shownItemLevel(item) === 'unchecked')) return 'unchecked'
+  if (items.some((item) => shownItemLevel(item) === 'error')) return 'error'
+  if (items.some((item) => shownItemLevel(item) === 'warning')) return 'warning'
+  if (items.every((item) => shownItemLevel(item) === 'ok')) return 'ok'
+  return 'unchecked'
+}
+
+function documentCheckClass(level: DocumentCheck, selected: boolean) {
+  if (level === 'error') return selected ? 'border-red-400 bg-red-50' : 'border-red-200 bg-red-50'
+  if (level === 'warning') return selected ? 'border-amber-400 bg-amber-50' : 'border-amber-200 bg-amber-50'
+  if (level === 'ok') return selected ? 'border-emerald-400 bg-emerald-50' : 'border-emerald-200 bg-emerald-50'
+  return selected ? 'border-blue-300 bg-blue-50' : 'border-slate-100 hover:border-slate-200'
+}
+
+function operationTypeFilter(type: string | null | undefined) {
+  const key = String(type ?? '').trim().toUpperCase()
+  return TEKSHER_TYPE_FILTERS.find((entry) => entry.keys.includes(key))?.value ?? ''
 }
 
 function DiagnosticModal({ shipment, items, loading, onClose }: { shipment: Shipment; items: Item[]; loading: boolean; onClose: () => void }) {
@@ -440,6 +464,8 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const [operationIds, setOperationIds] = useState<string[]>([])
   const [pickerQuery, setPickerQuery] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [operationTypeFilterIds, setOperationTypeFilterIds] = useState<string[]>([])
+  const [shipmentChecks, setShipmentChecks] = useState<Record<string, DocumentCheck>>({})
   const [batchDocumentDate, setBatchDocumentDate] = useState('')
   const [batchShipmentDate, setBatchShipmentDate] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -463,6 +489,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     setSourceType(storedTransgranSource(store.id))
     setSourceId('')
     setPickerOpen(false)
+    setOperationTypeFilterIds([])
   }, [store.id])
 
   const refreshDocuments = useCallback(async () => {
@@ -473,11 +500,28 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     setShipments(loaded)
     const ids = loaded.map((shipment) => shipment.id)
     if (ids.length > 0) {
-      const { data: itemRows } = await (supabase as any).from('transgran_items').select('shipment_id').in('shipment_id', ids)
       const nextCounts: Record<string, number> = {}
-      for (const row of itemRows ?? []) nextCounts[String(row.shipment_id)] = (nextCounts[String(row.shipment_id)] ?? 0) + 1
+      const grouped: Record<string, Array<Pick<Item, 'validation_level' | 'issues'>>> = {}
+      for (let from = 0; from < 200000; from += 1000) {
+        const { data: itemRows, error: itemError } = await (supabase as any).from('transgran_items').select('shipment_id,validation_level,issues').in('shipment_id', ids).range(from, from + 999)
+        if (itemError) throw itemError
+        for (const row of itemRows ?? []) {
+          const shipmentId = String(row.shipment_id)
+          nextCounts[shipmentId] = (nextCounts[shipmentId] ?? 0) + 1
+          const list = grouped[shipmentId] ?? []
+          list.push({ validation_level: row.validation_level, issues: Array.isArray(row.issues) ? row.issues : [] })
+          grouped[shipmentId] = list
+        }
+        if (!itemRows || itemRows.length < 1000) break
+      }
+      const nextChecks: Record<string, DocumentCheck> = {}
+      for (const shipmentId of ids) nextChecks[shipmentId] = documentCheckLevel(grouped[shipmentId] ?? [])
       setCounts(nextCounts)
-    } else setCounts({})
+      setShipmentChecks(nextChecks)
+    } else {
+      setCounts({})
+      setShipmentChecks({})
+    }
     return loaded
   }, [store.id])
 
@@ -547,7 +591,9 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     ])
     if (itemError) throw itemError
     if (eventError) throw eventError
-    setItems((itemRows ?? []) as unknown as Item[])
+    const loadedItems = (itemRows ?? []) as unknown as Item[]
+    setItems(loadedItems)
+    setShipmentChecks((current) => ({ ...current, [shipmentId]: documentCheckLevel(loadedItems) }))
     setEvents((eventRows ?? []) as Array<Record<string, unknown>>)
   }, [])
 
@@ -757,12 +803,22 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     }
     return result
   }
-  const visibleOperations = printOperations.filter((operation) => operationIds.includes(operation.operation_id) ? false : matchesDetails(pickerText, [
-    ...Object.values(operation),
-    ...operationGtinList(operation),
-    operation.created_at ? displayDate(operation.created_at) : '',
-    `${operation.code_count} КИЗ`,
-  ]))
+  const visibleOperations = printOperations.filter((operation) => {
+    if (operationIds.includes(operation.operation_id)) return false
+    const typeFilter = operationTypeFilter(operation.operation_type)
+    if (operationTypeFilterIds.length > 0 && !operationTypeFilterIds.includes(typeFilter)) return false
+    return matchesDetails(pickerText, [
+      ...Object.values(operation),
+      ...operationGtinList(operation),
+      operation.created_at ? displayDate(operation.created_at) : '',
+      `${operation.code_count} КИЗ`,
+      teksherTypeLabel(operation.operation_type),
+    ])
+  })
+  const operationTypeCounts = TEKSHER_TYPE_FILTERS.reduce((counts, entry) => {
+    counts[entry.value] = printOperations.filter((operation) => !operationIds.includes(operation.operation_id) && operationTypeFilter(operation.operation_type) === entry.value).length
+    return counts
+  }, {} as Record<string, number>)
   const selectedFbo = fboSources.find((row) => row.id === sourceId) ?? null
   const selectedFbs = fbsSources.find((row) => row.wb_supply_id === sourceId) ?? null
   const visibleFbo = fboSources.filter((row) => row.id === sourceId ? false : matchesDetails(pickerText, [
@@ -780,7 +836,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     row.name || 'без названия',
     row.destination_name || 'склад не указан',
   ]))
-  const openPicker = () => { setPickerQuery(''); setPickerOpen(true) }
+  const openPicker = () => { setPickerQuery(''); setOperationTypeFilterIds([]); setPickerOpen(true) }
   const pickerButton = sourceType === 'operations'
     ? (selectedOperations.length > 0 ? `Операции: ${selectedOperations.length}` : 'Выбрать операции')
     : sourceType === 'fbo' && selectedFbo
@@ -859,7 +915,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     <div className="grid min-h-[520px] gap-4 lg:grid-cols-[330px_1fr]">
       <div className="space-y-2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3">
         <div className="flex items-center justify-between px-1"><h3 className="text-sm font-semibold text-slate-800">Документы</h3><span className="text-xs text-slate-400">{shipments.length}</span></div>
-        {shipments.map((shipment) => <button key={shipment.id} type="button" onClick={() => setSelectedId(shipment.id)} className={`w-full rounded-xl border p-3 text-left transition ${selectedId === shipment.id ? 'border-blue-300 bg-blue-50' : 'border-slate-100 hover:border-slate-200'}`}>
+        {shipments.map((shipment) => <button key={shipment.id} type="button" onClick={() => setSelectedId(shipment.id)} className={`w-full rounded-xl border p-3 text-left transition ${documentCheckClass(shipmentChecks[shipment.id] ?? 'unchecked', selectedId === shipment.id)}`}>
           <div className="flex items-center justify-between gap-2"><span className="font-semibold text-slate-800">{shipmentTitle(shipment)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${documentStatus(shipment).cls}`}>{documentStatus(shipment).label}</span></div>
           <p className="mt-1 text-xs text-slate-500">{shipment.destination_city || shipment.destination_name || 'Город/склад не указан'}</p>
           <p className="mt-1 text-[11px] text-slate-400">КИЗов: {counts[shipment.id] ?? 0} · создан {displayDate(shipment.created_at)}</p>
@@ -867,11 +923,12 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
         {!loading && shipments.length === 0 && <p className="p-5 text-center text-xs text-slate-400">Создайте документ из поставки или из операций</p>}
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="min-w-0 space-y-4">
+      <div className={`rounded-2xl border p-5 shadow-sm ${selected ? documentCheckClass(documentCheckLevel(items), true) : 'border-slate-200 bg-white'}`}>
         {!selected ? <p className="py-24 text-center text-sm text-slate-400">Выберите документ слева</p> : <>
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
             <div><div className="flex items-center gap-2"><h3 className="text-base font-semibold text-slate-900">{shipmentTitle(selected)}</h3><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${documentStatus(selected).cls}`}>{documentStatus(selected).label}</span></div><p className="mt-1 text-xs text-slate-500">КИЗов: {items.length} · операция Teksher: {selected.teksher_operation_id || 'ещё не создана'}</p></div>
-            <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setModal(true); if (items.some((item) => item.validation_level === 'unchecked')) void diagnose() }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700">Список КИЗов и ошибки</button>{selected.teksher_operation_id && <button type="button" onClick={() => void sync()} disabled={loading} className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-700">Обновить из Teksher</button>}{!selected.teksher_operation_id && <button type="button" onClick={() => void removeDraft()} disabled={loading} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 disabled:opacity-40">Удалить</button>}</div>
+            <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setModal(true); if (items.some((item) => shownItemLevel(item) === 'unchecked')) void diagnose() }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700">Список КИЗов и ошибки</button>{selected.teksher_operation_id && <button type="button" onClick={() => void sync()} disabled={loading} className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-700">Обновить из Teksher</button>}{!selected.teksher_operation_id && <button type="button" onClick={() => void removeDraft()} disabled={loading} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 disabled:opacity-40">Удалить</button>}</div>
           </div>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -898,22 +955,6 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
           </div>
           <p className="mt-4 text-sm text-slate-600">КИЗов в этом документе: {items.length}</p>
 
-          <div className="mt-4 rounded-2xl border border-violet-100 bg-violet-50/50 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-sm font-semibold text-violet-900">СПОТ — разрешение на автомобильный ввоз</p><p className="mt-1 max-w-3xl text-xs leading-relaxed text-violet-800">Для WB удобный основной путь — оформить QR прямо в поставке WB: сервис передаст ДОПП в ФНС. Здесь ELESTET хранит точные данные, статус и ссылку на готовый QR. Это отдельный процесс от Teksher.</p></div><a href="https://seller.wildberries.ru/instructions/ru/kg/material/how-to-create-a-spot-qr-code-through-wb-kg" target="_blank" rel="noreferrer" className="text-xs font-semibold text-violet-700 underline">Инструкция WB ↗</a></div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              <label className="text-xs font-medium text-slate-500">Где оформляется<select value={form.spot_channel ?? 'wb'} onChange={(event) => setForm((current) => ({ ...current, spot_channel: event.target.value as Shipment['spot_channel'] }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900"><option value="wb">Через Wildberries</option><option value="cargo">Оформляет карго</option><option value="direct">Напрямую в ФНС / через ЭДО</option></select></label>
-              <label className="text-xs font-medium text-slate-500">Статус СПОТ<select value={form.spot_status ?? 'not_started'} onChange={(event) => setForm((current) => ({ ...current, spot_status: event.target.value as Shipment['spot_status'] }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900">{SPOT_STATUS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-              <label className="text-xs font-medium text-slate-500">Страна перевозчика<input value={form.carrier_country ?? 'Кыргызстан'} onChange={(event) => setForm((current) => ({ ...current, carrier_country: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
-              <label className="text-xs font-medium text-slate-500">Юридическое название перевозчика<input value={form.carrier_legal_name ?? ''} onChange={(event) => setForm((current) => ({ ...current, carrier_legal_name: event.target.value }))} placeholder="ОсОО / ИП" className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
-              <label className="text-xs font-medium text-slate-500">Налоговый номер перевозчика<input value={form.carrier_tax_id ?? ''} onChange={(event) => setForm((current) => ({ ...current, carrier_tax_id: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
-              <label className="text-xs font-medium text-slate-500">Госномер автомобиля<input value={form.vehicle_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, vehicle_number: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm uppercase text-slate-900" /></label>
-              <label className="text-xs font-medium text-slate-500">Госномер прицепа (необязательно)<input value={form.trailer_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, trailer_number: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm uppercase text-slate-900" /></label>
-              <label className="text-xs font-medium text-slate-500 sm:col-span-2">Ссылка на сохранённый PDF / QR<input value={form.spot_qr_file_url ?? ''} onChange={(event) => setForm((current) => ({ ...current, spot_qr_file_url: event.target.value }))} placeholder="https://…" className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
-              <label className="text-xs font-medium text-slate-500 sm:col-span-2 xl:col-span-3">Номера ДТ для товаров, произведённых вне ЕАЭС<textarea value={(form.customs_declaration_numbers ?? []).join('\n')} onChange={(event) => setForm((current) => ({ ...current, customs_declaration_numbers: event.target.value.split('\n') }))} rows={2} placeholder="Один номер на строку; для товара производства ЕАЭС оставьте пустым" className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-3"><button type="button" onClick={() => void saveSpot()} disabled={loading} className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Сохранить СПОТ</button><p className="text-[11px] text-violet-700">Все поля перевозчика, кроме прицепа, обязательны в форме WB. Отдельный QR нужен для каждой поставки.</p></div>
-          </div>
-
           {DATE_GROUPS.has(String(form.product_group_alias)) && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-xs font-semibold text-amber-800">Teksher требует даты по каждому GTIN этой группы</p><div className="mt-2 space-y-2">{gtins.map((gtin) => { const row = productsPayload.find((entry) => entry.gtin === gtin); return <div key={gtin} className="grid items-center gap-2 sm:grid-cols-[160px_1fr_1fr]"><span className="font-mono text-xs text-slate-700">{gtin}</span><input type="date" value={row?.productionDate ?? ''} onChange={(event) => setProductDate(gtin, 'productionDate', event.target.value)} className="rounded-lg border border-amber-200 px-2 py-1.5 text-xs" /><input type="date" value={row?.expirationDate ?? ''} onChange={(event) => setProductDate(gtin, 'expirationDate', event.target.value)} className="rounded-lg border border-amber-200 px-2 py-1.5 text-xs" /></div> })}</div></div>}
 
           {selected.last_error && <p className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700">{selected.last_error}</p>}
@@ -927,6 +968,24 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
 
           {events.length > 0 && <details className="mt-5 rounded-xl border border-slate-100 p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-600">Неизменяемая история ({events.length})</summary><div className="mt-3 space-y-2">{events.map((event) => <div key={String(event.id)} className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500"><span>{String(event.event_type)} · {String(event.old_status ?? '—')} → {String(event.new_status ?? '—')}</span><span>{new Date(String(event.created_at)).toLocaleString('ru-RU')}</span></div>)}</div></details>}
         </>}
+      </div>
+      {selected && (
+        <div className="rounded-2xl border border-violet-100 bg-violet-50/50 p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-sm font-semibold text-violet-900">СПОТ — разрешение на автомобильный ввоз</p><p className="mt-1 max-w-3xl text-xs leading-relaxed text-violet-800">Для WB удобный основной путь — оформить QR прямо в поставке WB: сервис передаст ДОПП в ФНС. Здесь ELESTET хранит точные данные, статус и ссылку на готовый QR. Это отдельный процесс от Teksher.</p></div><a href="https://seller.wildberries.ru/instructions/ru/kg/material/how-to-create-a-spot-qr-code-through-wb-kg" target="_blank" rel="noreferrer" className="text-xs font-semibold text-violet-700 underline">Инструкция WB ↗</a></div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <label className="text-xs font-medium text-slate-500">Где оформляется<select value={form.spot_channel ?? 'wb'} onChange={(event) => setForm((current) => ({ ...current, spot_channel: event.target.value as Shipment['spot_channel'] }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900"><option value="wb">Через Wildberries</option><option value="cargo">Оформляет карго</option><option value="direct">Напрямую в ФНС / через ЭДО</option></select></label>
+            <label className="text-xs font-medium text-slate-500">Статус СПОТ<select value={form.spot_status ?? 'not_started'} onChange={(event) => setForm((current) => ({ ...current, spot_status: event.target.value as Shipment['spot_status'] }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900">{SPOT_STATUS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            <label className="text-xs font-medium text-slate-500">Страна перевозчика<input value={form.carrier_country ?? 'Кыргызстан'} onChange={(event) => setForm((current) => ({ ...current, carrier_country: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
+            <label className="text-xs font-medium text-slate-500">Юридическое название перевозчика<input value={form.carrier_legal_name ?? ''} onChange={(event) => setForm((current) => ({ ...current, carrier_legal_name: event.target.value }))} placeholder="ОсОО / ИП" className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
+            <label className="text-xs font-medium text-slate-500">Налоговый номер перевозчика<input value={form.carrier_tax_id ?? ''} onChange={(event) => setForm((current) => ({ ...current, carrier_tax_id: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
+            <label className="text-xs font-medium text-slate-500">Госномер автомобиля<input value={form.vehicle_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, vehicle_number: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm uppercase text-slate-900" /></label>
+            <label className="text-xs font-medium text-slate-500">Госномер прицепа (необязательно)<input value={form.trailer_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, trailer_number: event.target.value }))} className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm uppercase text-slate-900" /></label>
+            <label className="text-xs font-medium text-slate-500 sm:col-span-2">Ссылка на сохранённый PDF / QR<input value={form.spot_qr_file_url ?? ''} onChange={(event) => setForm((current) => ({ ...current, spot_qr_file_url: event.target.value }))} placeholder="https://…" className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
+            <label className="text-xs font-medium text-slate-500 sm:col-span-2 xl:col-span-3">Номера ДТ для товаров, произведённых вне ЕАЭС<textarea value={(form.customs_declaration_numbers ?? []).join('\n')} onChange={(event) => setForm((current) => ({ ...current, customs_declaration_numbers: event.target.value.split('\n') }))} rows={2} placeholder="Один номер на строку; для товара производства ЕАЭС оставьте пустым" className="mt-1 w-full rounded-lg border border-violet-100 bg-white px-3 py-2 text-sm text-slate-900" /></label>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3"><button type="button" onClick={() => void saveSpot()} disabled={loading} className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Сохранить СПОТ</button><p className="text-[11px] text-violet-700">Все поля перевозчика, кроме прицепа, обязательны в форме WB. Отдельный QR нужен для каждой поставки.</p></div>
+        </div>
+      )}
       </div>
     </div>
     {modal && selected && <DiagnosticModal shipment={selected} items={items} loading={checking} onClose={() => setModal(false)} />}
@@ -944,9 +1003,26 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
       )}
     >
       <div className="flex min-h-0 flex-1">
+        {sourceType === 'operations' && (
+          <div className="flex w-[24%] min-w-0 flex-col overflow-hidden border-r border-slate-200 p-4">
+            <label className="block shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">Статус</label>
+            <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+              {TEKSHER_TYPE_FILTERS.map((entry) => (
+                <button
+                  key={entry.value}
+                  type="button"
+                  onClick={() => setOperationTypeFilterIds((current) => current.includes(entry.value) ? current.filter((id) => id !== entry.value) : [...current, entry.value])}
+                  className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${operationTypeFilterIds.includes(entry.value) ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
+                >
+                  {entry.label} · {operationTypeCounts[entry.value] ?? 0}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="flex w-[40%] min-w-0 flex-col overflow-hidden border-r border-slate-200 p-4">
           <div className="flex min-h-0 flex-1 flex-col">
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Поиск</label>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">{sourceType === 'operations' ? `Результат: ${visibleOperations.length}` : 'Поиск'}</label>
             <input
               value={pickerQuery}
               onChange={(event) => setPickerQuery(event.target.value)}
@@ -1008,6 +1084,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
           </div>
         </div>
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
+          {sourceType === 'operations' && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Выбрано: {selectedOperations.length}</p>}
           {sourceType === 'operations' && selectedOperations.length === 0 && <p className="text-sm text-slate-400">Выбранные операции появятся здесь</p>}
           {sourceType !== 'operations' && !sourceId && <p className="text-sm text-slate-400">Выбранная поставка появится здесь</p>}
           <div className="space-y-3">
