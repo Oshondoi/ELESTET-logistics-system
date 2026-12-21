@@ -587,10 +587,32 @@ async function teksherJson(url: string, token: string, init?: RequestInit): Prom
   return data
 }
 
+function bishkekNow() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bishkek',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date())
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+  return {
+    day: `${value('year')}-${value('month')}-${value('day')}`,
+    time: `${value('hour')}:${value('minute')}:${value('second')}`,
+  }
+}
+
 function teksherDateTime(value: unknown) {
   const text = String(value ?? '').trim()
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T00:00:00`
-  return text
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return text
+  const now = bishkekNow()
+  // Полночь раньше эмиссии того же дня: этот КИЗ выпущен в 05:40, а отгрузка уходила как 00:00.
+  if (text === now.day) return `${text}T${now.time}`
+  if (text < now.day) return `${text}T23:59:59`
+  return `${text}T00:00:00`
 }
 
 function exactMarkingCode(row: JsonObject): string {
@@ -1906,7 +1928,13 @@ Deno.serve(async (req: Request) => {
       const csv = itemRows.map((item) => String(item.kiz_raw ?? item.kiz_normalized)).join('\n')
       const form = new FormData()
       form.append('file', new Blob([csv], { type: 'text/csv;charset=utf-8' }), `transgran-${shipmentId}.csv`)
-      const uploadRaw = await teksherJson(`${TRANSGRAN_BASE}/files/marking_code`, token, { method: 'POST', body: form })
+      let uploadRaw: unknown
+      try {
+        uploadRaw = await teksherJson(`${TRANSGRAN_BASE}/files/marking_code`, token, { method: 'POST', body: form })
+      } catch (reason) {
+        const message = reason instanceof Error ? reason.message : 'Teksher не принял файл'
+        throw new Error(`Загрузка файла: ${message}`)
+      }
       const upload = asObject(unwrapTeksher(uploadRaw))
       const fileId = String(upload.id ?? upload.fileId ?? '')
       if (!fileId) throw new Error('Teksher загрузил CSV, но не вернул ID файла')
@@ -1931,9 +1959,15 @@ Deno.serve(async (req: Request) => {
         fileId,
         products: Array.isArray(shipment.products_payload) ? shipment.products_payload : [],
       }
-      const createRaw = await teksherJson(`${TRANSGRAN_BASE}/operations/create`, token, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-      })
+      let createRaw: unknown
+      try {
+        createRaw = await teksherJson(`${TRANSGRAN_BASE}/operations/create`, token, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        })
+      } catch (reason) {
+        const message = reason instanceof Error ? reason.message : 'Teksher не создал операцию'
+        throw new Error(`Создание операции: ${message}`)
+      }
       const operationId = transgranOperationId(createRaw)
       if (!operationId) throw new Error('Teksher создал операцию, но не вернул её ID')
       const responseObject = asObject(unwrapTeksher(createRaw))
