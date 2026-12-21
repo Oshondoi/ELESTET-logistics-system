@@ -2,12 +2,12 @@
 
 ## Склады поставки и адрес документа — 22.12.2026
 
-- На `origin/main` сейчас `187bfcf`. Документ трансграна пишется как `/stickers/kiz/transgran/C-n/DT-n` с `b4a9b6e`. Фраза, что этот адрес только локальный, отменена.
+- На `origin/main` сейчас `e561741`. Документ трансграна пишется как `/stickers/kiz/transgran/C-n/DT-n` с `b4a9b6e`. Фраза, что этот адрес только локальный, отменена.
 - В production применена строка `warehouses`: `account_id` null, `is_system` false, имя «Без склада назначения». Патч `supabase/patch_unassigned_destination_warehouse.sql` задаёт имя через hex, чтобы повтор не зависел от кодировки клиента. Первая вставка сохранила вопросительные знаки; имя в production после этого исправлено.
 - В production применён `supabase/patch_batch_own_warehouse_without_fbs.sql`. `validate_fulfillment_supply_destination` для `destination_type='fbs'` проверяет, что склад принадлежит исполнителю стадии, и не проверяет `fbs_enabled`.
 - Список «Свой склад» в `src/pages/FulfillmentPage.tsx` больше не фильтрует `fbs_enabled`. Список FBO берёт `isFboDestinationWarehouse`: системный склад WB или общая строка «Без склада назначения».
 - Создание поставки и окно «Изменить склад назначения» используют один `SupplyDestinationMenu` и одну запись `supplyDestinationPayload`.
-- Живой `elestet.net` 22.12.2026 отдаёт `assets/index-Dx9lPJKc.js`. В файле есть «Без склада назначения» и «Нет своих складов».
+- Живой `elestet.net` 22.12.2026 отдаёт `assets/index-Da4sRyXr.js`. В файле есть «Без склада назначения», «Нет своих складов» и «Прибыль будет не точной».
 
 ## Адреса и трансгран — вечер 21.12.2026
 
