@@ -173,7 +173,13 @@ begin
         when supply_cost.cost_price is not null then supply_cost.cost_price
         when override.nm_id is not null then override.cost_price
         else product.cost_price
-      end as unit_price
+      end as unit_price,
+      case
+        when supply_cost.cost_price is not null then 'supply'
+        when override.nm_id is not null and override.cost_price is not null then 'report'
+        when product.cost_price is not null then 'catalog'
+        else null
+      end as cost_layer
     from base
     left join public.wb_finance_supply_costs supply_cost
       on supply_cost.store_id = p_store_id
@@ -237,7 +243,17 @@ begin
         '[]'::jsonb
       ) as penalty_lines,
       coalesce(sum(delivery_qty), 0) as delivery_qty,
-      sum(round(unit_price * 100) * piece_qty) filter (where unit_price is not null) as cost_cents
+      sum(round(unit_price * 100) * piece_qty) filter (where unit_price is not null) as cost_cents,
+      coalesce(
+        jsonb_agg(
+          jsonb_build_object(
+            'price', unit_price,
+            'qty', piece_qty,
+            'layer', cost_layer
+          )
+        ) filter (where unit_price is not null and piece_qty <> 0),
+        '[]'::jsonb
+      ) as cost_raw
     from line_price
     where nm_id is not null or (p_sheet = 'barcode' and barcode is not null)
     group by
@@ -262,7 +278,27 @@ begin
           from jsonb_array_elements(grouped.compensation_raw) line
           group by line->>'size'
         ) item
-      ) as compensation_lines
+      ) as compensation_lines,
+      (
+        select coalesce(jsonb_agg(jsonb_build_object(
+          'qty', item.qty::bigint::text,
+          'cents', item.cents::bigint::text,
+          'layer', item.layer
+        ) order by item.cents), '[]'::jsonb)
+        from (
+          select
+            round((line->>'price')::numeric * 100) as cents,
+            sum((line->>'qty')::numeric) as qty,
+            case
+              when bool_or(line->>'layer' = 'supply') then 'supply'
+              when bool_or(line->>'layer' = 'report') then 'report'
+              else 'catalog'
+            end as layer
+          from jsonb_array_elements(grouped.cost_raw) line
+          group by round((line->>'price')::numeric * 100)
+          having sum((line->>'qty')::numeric) <> 0
+        ) item
+      ) as cost_lines
     from grouped
   )
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -298,6 +334,7 @@ begin
       else round(sold_qty * 100 / delivery_qty)::bigint::text
     end,
     'cost_cents', cost_cents::bigint::text,
+    'cost_lines', cost_lines,
     'profit_cents', case when cost_cents is null then null else (for_pay_cents - logistics_cents - cost_cents)::bigint::text end,
     'profit_per_cents', case
       when cost_cents is null or sold_qty = return_qty then null

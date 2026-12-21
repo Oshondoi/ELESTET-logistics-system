@@ -769,7 +769,7 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
           const existing = sheetCache.current[key]
           const rows = existing ? existing.rows.map((row) => {
             const updated = fresh.find((item) => item.nm_id === row.nm_id && (item.barcode ?? '') === (row.barcode ?? '') && (item.tech_size ?? '') === (row.tech_size ?? ''))
-            return updated ? { ...row, cost_cents: updated.cost_cents, profit_cents: updated.profit_cents, profit_per_cents: updated.profit_per_cents } : row
+            return updated ? { ...row, cost_cents: updated.cost_cents, cost_lines: updated.cost_lines, profit_cents: updated.profit_cents, profit_per_cents: updated.profit_per_cents } : row
           }) : fresh
           writeSheet(key, rows, 0)
         }).catch(() => { if (sheetKeyRef.current === key) setSheetLoading(false) })

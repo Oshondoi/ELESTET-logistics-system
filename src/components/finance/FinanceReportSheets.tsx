@@ -60,6 +60,53 @@ const logisticsPercent = (amount: string | null | undefined, base: string | null
 
 const costOrZero = (row: FinanceSheetRow) => row.cost_cents == null || row.cost_cents === '' ? '0' : row.cost_cents
 
+const layerRank = (layer?: string | null) => layer === 'supply' ? 0 : layer === 'report' ? 1 : 2
+
+const costLineList = (row: FinanceSheetRow) => {
+  const value = row.cost_lines as unknown
+  if (Array.isArray(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value) as unknown
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+const unitCostChoice = (row: FinanceSheetRow) => {
+  const merged = new Map<string, { cents: string; qty: bigint; layer: number }>()
+  for (const line of costLineList(row)) {
+    const cents = String(line.cents ?? '').trim()
+    if (!cents) continue
+    let qty = 0n
+    try { qty = BigInt(String(line.qty ?? '0').split('.')[0] || '0') } catch { qty = 0n }
+    const rank = layerRank(line.layer)
+    const current = merged.get(cents)
+    if (!current) merged.set(cents, { cents, qty, layer: rank })
+    else {
+      current.qty += qty
+      if (rank < current.layer) current.layer = rank
+    }
+  }
+  const lines = [...merged.values()].filter((line) => line.qty !== 0n).sort((left, right) => (
+    BigInt(left.cents) < BigInt(right.cents) ? -1 : BigInt(left.cents) > BigInt(right.cents) ? 1 : 0
+  ))
+  if (!lines.length) return { cents: '0', several: false, lines: [] as { qty: string; cents: string }[] }
+  const winner = [...lines].sort((left, right) => {
+    if (left.qty !== right.qty) return left.qty > right.qty ? -1 : 1
+    if (left.layer !== right.layer) return left.layer - right.layer
+    return BigInt(left.cents) < BigInt(right.cents) ? -1 : 1
+  })[0]
+  return {
+    cents: winner.cents,
+    several: lines.length > 1,
+    lines: lines.map((line) => ({ qty: line.qty.toString(), cents: line.cents })),
+  }
+}
+
 const profitBeforeAds = (row: FinanceSheetRow) => {
   const after = rowCents(row.after_logistics_cents)
   const acceptance = rowCents(row.acceptance_cents)
@@ -118,7 +165,7 @@ const shareParts = (amount: string | null | undefined, base: string | null | und
   return { percent, rate: `${negative ? '-' : ''}${hundredths}` }
 }
 
-const GROUP_HEAD: { label: string; key: keyof FinanceSheetRow; amountKey?: keyof FinanceSheetRow; rateKey?: keyof FinanceSheetRow; kind: 'qty' | 'money' | 'pct' | 'pair' | 'share' | 'legs' }[] = [
+const GROUP_HEAD: { label: string; key: keyof FinanceSheetRow; amountKey?: keyof FinanceSheetRow; rateKey?: keyof FinanceSheetRow; kind: 'qty' | 'money' | 'pct' | 'pair' | 'share' | 'legs' | 'cost' }[] = [
   { label: 'Выкуп', key: 'sold_qty', amountKey: 'sold_amount_cents', kind: 'pair' },
   { label: 'Возврат', key: 'return_qty', amountKey: 'return_amount_cents', kind: 'pair' },
   { label: 'Итого продаж', key: 'net_qty', amountKey: 'retail_cents', kind: 'pair' },
@@ -131,7 +178,7 @@ const GROUP_HEAD: { label: string; key: keyof FinanceSheetRow; amountKey?: keyof
   { label: 'Услуга по\nобработке товара', key: 'acceptance_cents', kind: 'money' },
   { label: 'Хранение', key: 'storage_cents', kind: 'money' },
   { label: 'Штраф', key: 'penalty_cents', kind: 'money' },
-  { label: 'Общая\nсебестоимость', key: 'cost_cents', kind: 'money' },
+  { label: 'Себестоимость', key: 'cost_cents', amountKey: 'unit_cost_cents', kind: 'cost' },
   { label: 'Прибыль до\nрекламы', key: 'profit_cents', kind: 'money' },
   { label: 'Рекламный расход со сводки', key: 'ad_summary_cents', kind: 'money' },
   { label: 'Рекламный расход с рекламных кабинетов', key: 'ad_cents', kind: 'money' },
@@ -222,6 +269,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
         ? null
         : shareOf((logisticsFrom + logisticsTo).toString(), row.sold_amount_cents).rate,
       cost_cents: costOrZero(row),
+      unit_cost_cents: unitCostChoice(row).cents,
       profit_cents: profitBeforeAds(row),
       ...(() => {
         const kept = profitBeforeExpenses(row)
@@ -256,7 +304,8 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
   const buyout = BigInt(deliveries) === 0n ? null : ((BigInt(sold) * 100n) / BigInt(deliveries)).toString()
   const tableRef = useRef<HTMLTableElement>(null)
   const [splitWidths, setSplitWidths] = useState<Record<string, { l: number; r: number }>>({})
-  const measureKey = `${currency}\n${lines.map((row) => [row.nm_id, row.barcode, row.tech_size, row.sold_amount_cents, row.sold_qty, row.return_amount_cents, row.return_qty, row.retail_cents, row.net_qty, row.for_pay_cents, row.acquiring_cents, row.logistics_from_cents, row.logistics_to_cents, row.logistics_from_qty, row.logistics_to_qty, row.ad_summary_cents, row.ad_cents].join('\t')).join('\n')}`
+  const [costSpan, setCostSpan] = useState(0)
+  const measureKey = `${currency}\n${lines.map((row) => [row.nm_id, row.barcode, row.tech_size, row.sold_amount_cents, row.sold_qty, row.return_amount_cents, row.return_qty, row.retail_cents, row.net_qty, row.for_pay_cents, row.acquiring_cents, row.logistics_from_cents, row.logistics_to_cents, row.logistics_from_qty, row.logistics_to_qty, row.ad_summary_cents, row.ad_cents, row.cost_cents, row.unit_cost_cents].join('\t')).join('\n')}`
   useLayoutEffect(() => {
     const table = tableRef.current
     if (!table) return
@@ -275,6 +324,11 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
         if (keys.length === Object.keys(prev).length && keys.every((key) => prev[key]?.l === next[key].l && prev[key]?.r === next[key].r)) return prev
         return next
       })
+      let span = 0
+      table.querySelectorAll<HTMLElement>('[data-split-box="cost_cents"]').forEach((el) => {
+        span = Math.max(span, el.offsetWidth)
+      })
+      setCostSpan((prev) => prev === span ? prev : span)
     }
     read()
     let cancelled = false
@@ -282,7 +336,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
     return () => { cancelled = true }
   }, [measureKey])
   const splitBox = (left: string, right: string, id: string, widths?: { l: number; r: number }) => (
-    <span className="mx-auto flex w-max shrink-0 items-stretch rounded border border-slate-200 align-middle tabular-nums">
+    <span data-split-box={id === 'cost_cents' ? 'cost_cents' : undefined} className="mx-auto flex w-max shrink-0 items-stretch rounded border border-slate-200 align-middle tabular-nums">
       <span data-split={id} data-side="l" className="box-border shrink-0 whitespace-nowrap px-1.5 py-0.5 text-center" style={widths && widths.l > 0 ? { width: widths.l } : undefined}>{left}</span>
       <span data-split={id} data-side="r" className="box-border shrink-0 whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 text-center" style={widths && widths.r > 0 ? { width: widths.r } : undefined}>{right}</span>
     </span>
@@ -346,7 +400,15 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
             ))}
             {groupColumns.map((column, index) => (
               <th key={column.label} className={`sticky top-0 z-20 w-px bg-white text-center font-medium ${grid(textColumns.length === 0 && index === 0, true)}`}>
-                {column.kind === 'pair' && column.amountKey ? (
+                {column.kind === 'cost' && column.amountKey ? (
+                  <div className="flex w-full min-w-0 flex-col items-center gap-1 px-3 py-2">
+                    <span className="w-full whitespace-normal text-center">{column.label}</span>
+                    <span className="flex max-w-full items-center overflow-hidden rounded border border-slate-200">
+                      <button type="button" className="min-w-0 whitespace-normal px-1.5 py-0.5 font-medium" onClick={() => choose('cost_cents', true)}>{sortFace('Сумма', 'cost_cents')}</button>
+                      <button type="button" className="min-w-0 whitespace-normal border-l border-slate-200 px-1.5 py-0.5 font-medium" onClick={() => choose('unit_cost_cents', true)}>{sortFace('Единица', 'unit_cost_cents')}</button>
+                    </span>
+                  </div>
+                ) : column.kind === 'pair' && column.amountKey ? (
                   <div className="relative flex w-full min-w-0 flex-col items-center gap-1 px-3 py-2">
                     <span className="flex w-full items-center justify-center whitespace-normal text-center">
                       {column.key === 'net_qty' || column.key === 'logistics_sum_qty' ? (
@@ -447,7 +509,7 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
               {withSize && !hide.has('tech_size') && <td className={`py-1.5 text-center ${grid(!hide.has('article') ? false : true)} ${pin('tech_size')}`}><div className="flex justify-center">{rowGap(row) === 'storage' ? <GapNote gap="storage" /> : (row.tech_size || '—')}</div></td>}
               {withSize && !hide.has('barcode') && <td className={`py-1.5 text-center ${grid(hide.has('article') && hide.has('tech_size'))} ${pin('barcode')}`}><div className="flex justify-center">{row.barcode || (rowGap(row) === 'storage' ? <GapNote gap="storage" /> : '—')}</div></td>}
               {groupColumns.map((column, index) => {
-                const split = Boolean((column.kind === 'pair' || column.kind === 'legs') && column.amountKey) || column.kind === 'share' || (column.key === 'ad_summary_cents' && adMerged)
+                const split = Boolean((column.kind === 'pair' || column.kind === 'legs' || column.kind === 'cost') && column.amountKey) || column.kind === 'share' || (column.key === 'ad_summary_cents' && adMerged)
                 const cellClass = `py-1.5 text-center whitespace-nowrap ${split ? pairGrid(textColumns.length === 0 && index === 0) : grid(textColumns.length === 0 && index === 0)}`
                 const gap = rowGap(row)
                 if (gap && !gapKeepsValue(gap, column.key) && !(column.key === 'acceptance_cents' && rowMoney(row.acceptance_cents) !== 0n)) {
@@ -457,6 +519,10 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                 const notes = netSaleNotes(row)
                 const note = column.key === 'commission_cents' ? notes.commission : column.key === 'acquiring_cents' ? notes.acquiring : column.key === 'for_pay_cents' ? notes.forPay : ''
                 const netInfo = note ? <SheetInfo text={note} /> : null
+                if (column.kind === 'cost' && column.amountKey) {
+                  const choice = unitCostChoice(row)
+                  return <td key={column.key} className={cellClass}><div className="flex items-center justify-center gap-1">{splitBox(money(row.cost_cents, currency), money(choice.cents, currency), column.key, splitWidths[`row:${column.key}`])}{choice.several ? <UnitCostInfo lines={choice.lines} /> : null}</div></td>
+                }
                 if (column.kind === 'pair' && column.amountKey) {
                   const pair = column.key === 'logistics_sum_qty'
                     ? logisticsSumBox(row[column.amountKey] as string | null, row[column.key] as string | null, row.logistics_sum_cents ?? null, row.sold_amount_cents ?? null, row.sold_qty ?? null, column.key, splitWidths[`row:${column.key}`])
@@ -498,7 +564,9 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
               ))
             })()}
             {groupColumns.map((column, index) => (
-              column.kind === 'pair' && column.amountKey ? (
+              column.kind === 'cost' ? (
+                <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center"><span className="box-border inline-flex w-max shrink-0 items-center justify-center rounded border border-slate-200 px-1.5 py-0.5 text-center tabular-nums" style={costSpan > 0 ? { minWidth: costSpan } : undefined}>{money(add(lines, 'cost_cents'), currency)}</span></div></td>
+              ) : column.kind === 'pair' && column.amountKey ? (
                 <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex items-center justify-center gap-1">{column.key === 'logistics_sum_qty' ? logisticsSumBox(add(lines, column.amountKey), add(lines, column.key), add(buyoutLines, 'logistics_sum_cents'), add(buyoutLines, 'sold_amount_cents'), add(buyoutLines, 'sold_qty'), column.key, splitWidths[`foot:${column.key}`]) : pairBox(add(lines, column.amountKey), add(lines, column.key), column.key, splitWidths[`foot:${column.key}`])}{column.key === 'logistics_sum_qty' && logisticsPercent(add(buyoutLines, 'logistics_sum_cents'), add(buyoutLines, 'sold_amount_cents'), add(buyoutLines, 'sold_qty')) === 'Не применимо' ? <SheetInfo text={LOGISTICS_PERCENT_NOTE} /> : null}</div></td>
               ) : column.kind === 'legs' && column.amountKey ? (
                 <td key={column.key} className={`bg-white py-1.5 text-center whitespace-nowrap border-t ${pairGrid(textColumns.length === 0 && index === 0)}`}><div className="flex justify-center">{legsBox(add(lines, column.amountKey), add(lines, column.key), add(lines, 'logistics_from_qty'), add(lines, 'logistics_to_qty'), column.key, splitWidths[`foot:${column.key}`])}</div></td>
@@ -647,7 +715,7 @@ export const reportCellText = (row: FinanceSheetRow, columnId: string, currency:
   if (group.kind === 'pct') return pct(row.buyout_pct)
   if (group.kind === 'qty') return qty(row[group.key] as string | null)
   if (group.key === 'acceptance_cents') return money(row.acceptance_cents == null || row.acceptance_cents === '' ? '0' : row.acceptance_cents, currency)
-  if (group.key === 'cost_cents') return money(costOrZero(row), currency)
+  if (group.key === 'cost_cents') return `${money(costOrZero(row), currency)} · ${money(unitCostChoice(row).cents, currency)}`
   if (group.key === 'profit_cents') return money(profitBeforeAds(row), currency)
   return money(row[group.key] as string | null, currency)
 }
@@ -968,6 +1036,76 @@ const CompensationInfo = ({ row, currency }: { row: FinanceSheetRow; currency: s
               </table>
             </div>
           )}
+        </div>,
+        document.body,
+      )}
+    </span>
+  )
+}
+
+const UnitCostInfo = ({ lines }: { lines: { qty: string; cents: string }[] }) => {
+  const anchor = useRef<HTMLSpanElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [box, setBox] = useState<{ left: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const place = () => {
+      const icon = anchor.current?.getBoundingClientRect()
+      const tip = pop.current
+      if (!icon || !tip) return
+      const next = placeCompensation(icon, tip.offsetWidth, tip.offsetHeight)
+      setBox((prev) => prev && prev.left === next.left && prev.top === next.top ? prev : next)
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, lines.length])
+  return (
+    <span
+      ref={anchor}
+      className="inline-flex shrink-0"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => { setOpen(false); setBox(null) }}
+    >
+      <span className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-slate-800 font-serif text-[11px] italic leading-none text-white">i</span>
+      {open && createPortal(
+        <div
+          ref={pop}
+          className="pointer-events-none fixed z-[20000] w-max max-h-[calc(100vh-16px)] overflow-auto rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
+          style={{ left: box?.left ?? 0, top: box?.top ?? 0, visibility: box ? 'visible' : 'hidden' }}
+        >
+          <span className="block whitespace-nowrap">Есть несколько источников</span>
+          <span className="block whitespace-nowrap">себестоимости товара</span>
+          <span className="block h-5" aria-hidden="true" />
+          <span className="block whitespace-nowrap">В ячейке — цена</span>
+          <span className="block whitespace-nowrap">большего количества.</span>
+          <span className="block h-5" aria-hidden="true" />
+          <span className="block whitespace-nowrap">Если количество равно,</span>
+          <span className="block whitespace-nowrap">сначала цена поставки,</span>
+          <span className="block whitespace-nowrap">затем цена этого отчёта,</span>
+          <span className="block whitespace-nowrap">затем цена для всех.</span>
+          <span className="block h-5" aria-hidden="true" />
+          <table className="w-full min-w-52 border-collapse">
+            <thead>
+              <tr className="text-slate-500">
+                <th className="border-b border-slate-200 py-0.5 pr-4 text-right font-medium">Кол-во</th>
+                <th className="border-b border-slate-200 py-0.5 text-right font-medium">себестоимость</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((line) => (
+                <tr key={line.cents}>
+                  <td className="py-0.5 pr-4 text-right tabular-nums">{qty(line.qty)}</td>
+                  <td className="py-0.5 text-right tabular-nums">{money(line.cents, '')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>,
         document.body,
       )}

@@ -134,6 +134,12 @@ export interface FinancePenaltyLine {
   cents?: string | number | null
 }
 
+export interface FinanceCostLine {
+  qty?: string | number | null
+  cents?: string | number | null
+  layer?: string | null
+}
+
 export interface FinanceSheetRow {
   article?: string
   title?: string
@@ -163,6 +169,8 @@ export interface FinanceSheetRow {
   commission_rate?: string | null
   after_logistics_cents?: string
   cost_cents?: string | null
+  cost_lines?: FinanceCostLine[] | null
+  unit_cost_cents?: string | null
   profit_cents?: string | null
   profit_per_cents?: string | null
   logistics_per_cents?: string | null
