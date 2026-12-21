@@ -548,10 +548,13 @@ function DiagnosticModal({ shipment, items, loading, onClose }: { shipment: Ship
   )
 }
 
-export function TransgranPanel({ store, connected, reloadToken = 0, onNotify, onStoreChange }: { store: Store; connected: boolean; reloadToken?: number; onNotify?: (type: 'ok' | 'err', text: string) => void; onStoreChange?: (storeId: string) => void }) {
+export function TransgranPanel({ store, accountShortId, connected, reloadToken = 0, onNotify, onStoreChange }: { store: Store; accountShortId: number | null; connected: boolean; reloadToken?: number; onNotify?: (type: 'ok' | 'err', text: string) => void; onStoreChange?: (storeId: string) => void }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const documentId = parseStickersPath(location.pathname).documentId
+  const stickersRoute = parseStickersPath(location.pathname)
+  const documentId = stickersRoute.documentId
+  const routeAccountShortId = stickersRoute.accountShortId
+  const companyMismatch = routeAccountShortId != null && accountShortId != null && routeAccountShortId !== accountShortId
   const loadedStoreId = useRef<string | null>(null)
   const shipmentsRef = useRef<Shipment[]>([])
   const loadSeq = useRef(0)
@@ -656,9 +659,9 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify, on
     setMissingDocument(false)
     setSelectedId(id)
     const shipment = id ? shipmentsRef.current.find((row) => row.id === id) : null
-    const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: shipment ? shipmentDocumentKey(shipment) : id })
+    const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: shipment ? shipmentDocumentKey(shipment) : id, accountShortId })
     if (location.pathname !== next) navigate(next, { replace: history === 'replace' })
-  }, [location.pathname, navigate])
+  }, [accountShortId, location.pathname, navigate])
 
   const loadPicker = useCallback(async (loaded: Shipment[], seq: number) => {
     if (!supabase) return
@@ -725,13 +728,16 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify, on
       if (seq !== loadSeq.current) return
       loadedStoreId.current = store.id
       setDocumentsReady(true)
-      if (documentId) {
+      if (companyMismatch) {
+        setSelectedId(null)
+        setMissingDocument(true)
+      } else if (documentId) {
         const found = loaded.find((shipment) => shipmentMatchesDocumentKey(shipment, documentId))
         setSelectedId(found?.id ?? null)
         setMissingDocument(!found)
         if (found) {
           const canonical = shipmentDocumentKey(found)
-          const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: canonical })
+          const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: canonical, accountShortId })
           if (location.pathname !== next) navigate(next, { replace: true })
         }
       } else {
@@ -745,12 +751,12 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify, on
       setDocumentsReady(true)
       setMessage({ type: 'error', text: invokeError(reason) })
     }
-  }, [documentId, loadPicker, location.pathname, navigate, refreshChecks, refreshDocuments, store.id])
+  }, [accountShortId, companyMismatch, documentId, loadPicker, location.pathname, navigate, refreshChecks, refreshDocuments, store.id])
 
   useEffect(() => { void load() }, [store.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (reloadToken > 0) void load() }, [reloadToken]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!documentId || !supabase) return
+    if (!documentId || !supabase || companyMismatch) return
     let cancelled = false
     void (async () => {
       const parsed = parseTransgranDocumentKey(documentId)
@@ -763,9 +769,14 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify, on
       onStoreChange?.(String(data.store_id))
     })()
     return () => { cancelled = true }
-  }, [documentId, onStoreChange, store.account_id, store.id])
+  }, [companyMismatch, documentId, onStoreChange, store.account_id, store.id])
   useEffect(() => {
     if (loadedStoreId.current !== store.id) return
+    if (companyMismatch) {
+      setSelectedId(null)
+      setMissingDocument(true)
+      return
+    }
     if (!documentId) {
       setSelectedId(null)
       setMissingDocument(false)
@@ -776,10 +787,10 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify, on
     setMissingDocument(!found)
     if (found) {
       const canonical = shipmentDocumentKey(found)
-      const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: canonical })
+      const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: canonical, accountShortId })
       if (location.pathname !== next) navigate(next, { replace: true })
     }
-  }, [documentId, location.pathname, navigate, shipments, store.id])
+  }, [accountShortId, companyMismatch, documentId, location.pathname, navigate, shipments, store.id])
 
   const loadDetails = useCallback(async (shipmentId: string) => {
     if (!supabase) return

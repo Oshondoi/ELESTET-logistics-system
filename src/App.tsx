@@ -33,6 +33,7 @@ import {
   rememberPagePath,
   rememberedPagePath,
 } from "./lib/appRoute";
+import { parseStickersPath } from "./lib/stickersRoute";
 import { getLogoUrl, convertToWebP } from "./lib/companyLogo";
 import {
   canWrite,
@@ -862,6 +863,13 @@ function App() {
   }, [accounts, pendingInvoiceAccountShortId]);
 
   useEffect(() => {
+    const accountShortId = parseStickersPath(location.pathname).accountShortId;
+    if (!accountShortId || accounts.length === 0) return;
+    const target = accounts.find((account) => account.short_id === accountShortId);
+    if (target && target.id !== activeAccountId) setActiveAccountId(target.id);
+  }, [accounts, activeAccountId, location.pathname]);
+
+  useEffect(() => {
     if (activeAccountId) {
       window.localStorage.setItem(ACTIVE_ACCOUNT_STORAGE_KEY, activeAccountId);
     } else {
@@ -1682,6 +1690,7 @@ function App() {
                   bundles={bundles}
                   stores={stores}
                   activeAccountId={activeAccount?.id ?? ""}
+                  activeAccountShortId={activeAccount?.short_id ?? null}
                   selectedStoreId={activeStoreId}
                   onStoreChange={setActiveStoreId}
                   onAdd={addSticker}

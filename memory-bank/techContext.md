@@ -2,11 +2,12 @@
 
 ## Адреса и трансгран — вечер 21.12.2026
 
-- Адреса вкладок разбирает `src/lib/appRoute.ts`. Стикеры — `src/lib/stickersRoute.ts`. Последний путь страницы лежит в `localStorage` `elestet-page-paths`. Запасной путь стикеров — `elestet-stickers-path`. Этот интерфейс локальный.
+- Адреса вкладок разбирает `src/lib/appRoute.ts`. Стикеры — `src/lib/stickersRoute.ts`. Последний путь страницы лежит в `localStorage` `elestet-page-paths`. Запасной путь стикеров — `elestet-stickers-path`. Адреса вкладок лежат на `origin/main` с `3734b4b`.
+- Локально документ трансграна пишется как `/stickers/kiz/transgran/C-n/DT-n`. `parseStickersPath` читает и этот адрес, и старые `/DT-n` и UUID. Если в адресе `C-n` другой компании, `App.tsx` переключает аккаунт, когда человек в ней состоит. На `origin/main` с `3734b4b` документ ещё без `C-n`.
 - В production применён `supabase/patch_transgran_short_id.sql`. `transgran_shipments.short_id` уникален внутри аккаунта. Счётчик `account_number_counters.entity` принимает `store`, `batch`, `group`, `transgran`. Триггер выдаёт следующий номер и удалённый не повторяет.
 - В production применён `supabase/patch_transgran_copy_shipment.sql`. `copy_transgran_shipment(uuid)` копирует отклонённый или отменённый документ в новый черновик и возвращает его uuid. В Teksher не отправляет.
-- `teksher-auth` версии 75 развёрнута 21.12.2026. Создание операции трансграна отправляет `products` из GTIN загруженного файла. CSV заканчивается CRLF. `teksherDateTime` для сегодняшней даты Бишкека подставляет текущее время, для прошлой — `23:59:59`. На `origin/main` исходник `teksher-auth` ещё шлёт `products` из `products_payload`. Локальный файл функции новее git. Голый PATCH тела функции не использовать.
-- Файл `supabase/patch_operation_process_description.sql` добавляет `teksher_operations.process_description`. В git он ещё не лежит. Применялся ли он отдельно, в этой записи заново не проверялось.
+- `teksher-auth` версии 75 развёрнута 21.12.2026. Создание операции трансграна отправляет `products` из GTIN загруженного файла. CSV заканчивается CRLF. `teksherDateTime` для сегодняшней даты Бишкека подставляет текущее время, для прошлой — `23:59:59`. Тот же исходник лежит на `origin/main` с `3734b4b`. Голый PATCH тела функции не использовать.
+- Файл `supabase/patch_operation_process_description.sql` добавляет `teksher_operations.process_description`. В git он лежит с `3734b4b`. Применялся ли он отдельно, в этой записи заново не проверялось.
 - `tnved-sync` версии 14 развёрнута 21.12.2026. Перед upsert одинаковые коды одной пачки схлопываются.
 - `courier/forward.py` на VDS принимает `body_base64` и пересылает байты. Секрет и пароль в банк не писать.
 

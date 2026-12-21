@@ -114,6 +114,7 @@ interface CountryItem {
 interface KizPageProps {
   stores: Store[]
   selectedStoreId: string
+  accountShortId: number | null
   onStoreChange: (id: string) => void
   isAdmin?: boolean
   canManage?: boolean
@@ -402,7 +403,7 @@ function rememberTeksherRoute(mode: 'direct' | 'courier') {
   try { localStorage.setItem(TEKSHER_ROUTE_KEY, mode) } catch { /* выбор остаётся на экране */ }
 }
 
-export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = false, canManageLinks = false, canDisconnectTeksher = false, onCombinedPrint }: KizPageProps) => {
+export const KizPage = ({ stores, selectedStoreId, accountShortId, onStoreChange, canManage = false, canManageLinks = false, canDisconnectTeksher = false, onCombinedPrint }: KizPageProps) => {
   const sortedStores = [...stores].sort((a, b) => {
     const aConn = a.teksher_login ? 0 : 1
     const bConn = b.teksher_login ? 0 : 1
@@ -416,7 +417,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
   const tab = stickersRoute.main === 'kiz' ? stickersRoute.kizTab : 'main'
 
   const handleSetTab = (t: 'main' | 'products' | 'codes' | 'operations' | 'transgran') => {
-    const next = stickersHref({ main: 'kiz', kizTab: t, documentId: t === 'transgran' ? stickersRoute.documentId : null })
+    const next = stickersHref({ main: 'kiz', kizTab: t, documentId: t === 'transgran' ? stickersRoute.documentId : null, accountShortId: t === 'transgran' ? (stickersRoute.accountShortId ?? accountShortId) : null })
     if (location.pathname !== next) navigate(next)
   }
 
@@ -1644,7 +1645,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
 
         {/* ══════ ТРАНСГРАН ══════ */}
         {tab === 'transgran' && activeStore && (
-          <TransgranPanel store={activeStore} connected={isConnected} reloadToken={transgranReload} onNotify={showAction} onStoreChange={onStoreChange} />
+          <TransgranPanel store={activeStore} accountShortId={accountShortId} connected={isConnected} reloadToken={transgranReload} onNotify={showAction} onStoreChange={onStoreChange} />
         )}
 
         {/* ══════ КИЗ-КОДЫ ══════ */}

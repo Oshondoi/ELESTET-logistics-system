@@ -10,7 +10,9 @@
 
 Главная: `/` и `/home` — «Основной»; `/home/production`, `/home/fulfillment`, `/home/transport`, `/home/wb`. `/fulfillment` — страница фулфилмента.
 
-Стикеры: `/stickers`, `/stickers/import`, `/stickers/bundles`, `/stickers/constructor`, `/stickers/kiz`, `/stickers/kiz/products`, `/stickers/kiz/codes`, `/stickers/kiz/operations`, `/stickers/kiz/transgran`, `/stickers/kiz/transgran/DT-n` и старый UUID, `/stickers/guide`.
+Стикеры: `/stickers`, `/stickers/import`, `/stickers/bundles`, `/stickers/constructor`, `/stickers/kiz`, `/stickers/kiz/products`, `/stickers/kiz/codes`, `/stickers/kiz/operations`, `/stickers/kiz/transgran`, `/stickers/guide`.
+
+Документ трансграна: канонический адрес `/stickers/kiz/transgran/C-n/DT-n`. `C-n` — короткий номер компании, `DT-n` — номер документа внутри этой компании. Один и тот же `DT-n` у разных компаний — разные документы. Старые адреса `/stickers/kiz/transgran/DT-n` и UUID ещё открываются и переписываются на `C-n/DT-n`. Если `C-n` указывает на другую компанию человека, приложение переключается на неё. Пока компания в адресе не совпадает с открытой, документ текущей компании с тем же `DT-n` не открывается. Этот адрес локальный. На `origin/main` с `3734b4b` документ ещё пишется как `/stickers/kiz/transgran/DT-n`.
 
 FBS: `/fbs` — заказы «Новые»; статусы `/fbs/pending`, `/fbs/assembling`, `/fbs/delivering`, `/fbs/completed`, `/fbs/cancelled`, `/fbs/archive`; `/fbs/stocks`, `/fbs/report`; для суперадмина `/fbs/info` и `/fbs/guide`.
 
@@ -28,7 +30,7 @@ FBS: `/fbs` — заказы «Новые»; статусы `/fbs/pending`, `/fb
 
 Без вкладок в адресе: `/calendar`, `/shipments`, `/wms`, `/stores`, `/subscription`, `/glossary`, `/diary`, `/payment/result`.
 
-Код — `src/lib/appRoute.ts`, `src/lib/stickersRoute.ts`, `src/App.tsx`. Локально, на `elestet.net` ещё не выложен.
+Код — `src/lib/appRoute.ts`, `src/lib/stickersRoute.ts`, `src/App.tsx`. Адреса вкладок и память возврата лежат на `origin/main` с `3734b4b`. Адрес документа с компанией ещё локальный. Наличие `3734b4b` на `elestet.net` в этой записи заново не проверялось.
 
 ## Home dashboards — 21.12.2026
 

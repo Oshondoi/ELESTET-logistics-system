@@ -106,6 +106,7 @@ interface StickersPageProps {
   stores: Store[]
   selectedStoreId: string
   activeAccountId: string
+  activeAccountShortId: number | null
   onStoreChange: (id: string) => void
   onAdd: (values: StickerFormValues) => Promise<unknown>
   onEdit: (id: string, values: StickerFormValues) => Promise<void>
@@ -121,7 +122,7 @@ interface StickersPageProps {
   canDisconnectTeksher?: boolean
 }
 
-export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activeAccountId, onStoreChange, onAdd, onEdit, onDelete, onAddBundle, onEditBundle, onDeleteBundle, canManage = true, canDelete = false, canImport = true, isAdmin, canManageLinks = false, canDisconnectTeksher = false }: StickersPageProps) => {
+export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activeAccountId, activeAccountShortId, onStoreChange, onAdd, onEdit, onDelete, onAddBundle, onEditBundle, onDeleteBundle, canManage = true, canDelete = false, canImport = true, isAdmin, canManageLinks = false, canDisconnectTeksher = false }: StickersPageProps) => {
   const emitPdf = useRef<(items: StickerTemplate[], kind: 'preview' | 'file') => void>(() => {})
   const constructorLeave = useRef<(then: () => void) => void>((then) => then())
   const [modalOpen, setModalOpen] = useState(false)
@@ -1081,7 +1082,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
       )}
 
       {mainTab === 'stickers2' && (
-        <KizPage stores={stores} selectedStoreId={selectedStoreId} onStoreChange={onStoreChange} isAdmin={isAdmin} canManage={canManage} canManageLinks={canManageLinks} canDisconnectTeksher={canDisconnectTeksher} onCombinedPrint={openKizCombinedPrint} />
+        <KizPage stores={stores} selectedStoreId={selectedStoreId} accountShortId={activeAccountShortId} onStoreChange={onStoreChange} isAdmin={isAdmin} canManage={canManage} canManageLinks={canManageLinks} canDisconnectTeksher={canDisconnectTeksher} onCombinedPrint={openKizCombinedPrint} />
       )}
 
       {isAdmin && mainTab === 'stickers3' && <div className="elestet-inset flex min-h-0 flex-1 flex-col py-4"><KizGuidePage /></div>}
