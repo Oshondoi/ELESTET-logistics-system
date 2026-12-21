@@ -139,7 +139,7 @@ export const TripLineFormModal = ({ open, stores, onClose, onSubmit, initialValu
             value={selectedTripId}
             onChange={(e) => setSelectedTripId(e.target.value)}
             options={trips.map((t) => ({
-              label: t.trip_number ? `Рейс ${t.trip_number}` : `Черновик-${t.draft_number}`,
+              label: `Рейс ${t.trip_number}`,
               value: t.id,
             }))}
           />

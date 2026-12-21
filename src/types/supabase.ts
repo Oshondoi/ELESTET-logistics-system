@@ -149,8 +149,7 @@ export interface Database {
         Row: {
           id: string
           account_id: string
-          draft_number: number
-          trip_number: string | null
+          trip_number: string
           carrier: string
           departure_date: string | null
           status: string
@@ -162,8 +161,7 @@ export interface Database {
         Insert: {
           id?: string
           account_id: string
-          draft_number?: number
-          trip_number?: string | null
+          trip_number?: string
           carrier: string
           departure_date?: string | null
           status?: string

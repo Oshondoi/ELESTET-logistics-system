@@ -1,5 +1,11 @@
 # Tech Context
 
+## Рейсы и трансгран — 21.12.2026
+
+- В production применён `supabase/patch_trip_number_on_create.sql`. `create_trip` пишет `next_trip_number(account_id)`. `update_trip_status` номер не трогает. Колонка `draft_number` снята. `trips.trip_number` обязателен.
+- В production применён `supabase/patch_transgran_delete_draft.sql`. `delete_transgran_shipment(uuid)` удаляет документ без `teksher_operation_id` вместе с его КИЗами и событиями. Удаление событий разрешено только пока `transgran.allow_event_delete` равен `on`. `authenticated` может вызывать функцию.
+- `teksher-auth` версии 68 развёрнута 21.12.2026. `already_in_transgran` пишется как ошибка. `transgran_submit` отказывает, если у любой строки есть этот код. Голый PATCH тела функции не использовать.
+
 ## Teksher API — 18.12.2026
 
 - База вызовов `https://mzkm-facade.teksher.kg`. Пути без `/facade`: `/oauth/login`, `/api/v1`, `/order/api/v1`, `/transgran/api/v1`, `/product_groups_marking`. Сайт кабинета остаётся `https://label.teksher.kg`.

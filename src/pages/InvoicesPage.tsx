@@ -531,7 +531,7 @@ const InvoiceModal = ({ batch, store, invoiceUrl, onClose }: InvoiceModalProps) 
                           {group.trip && (
                             <div className="flex items-center flex-wrap gap-2 mb-3">
                               <span className="text-xs font-semibold text-slate-700">
-                                Рейс {group.trip.trip_number ?? `Черновик #${group.trip.draft_number}`}
+                                Рейс {group.trip.trip_number}
                               </span>
                               <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${TRIP_STATUS_STYLE[group.trip.status] ?? 'bg-slate-100 text-slate-500'}`}>
                                 {group.trip.status}

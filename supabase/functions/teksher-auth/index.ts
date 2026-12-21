@@ -1783,7 +1783,7 @@ Deno.serve(async (req: Request) => {
           if (!READY_FOR_TRANSGRAN_STATUSES.has(remoteStatus)) {
             issues.push({
               code: remoteStatus === 'IMPORT_REGISTRATION' ? 'already_in_transgran' : 'teksher_status_not_applied',
-              level: 'warning',
+              level: remoteStatus === 'IMPORT_REGISTRATION' ? 'error' : 'warning',
               message: remoteStatus === 'IMPORT_REGISTRATION'
                 ? 'Teksher уже показывает для КИЗа регистрацию импорта/трансграна. Проверьте предыдущий документ.'
                 : `Статус КИЗа в Teksher «${remoteStatus || 'неизвестен'}», а по руководству перед отгрузкой нужен статус «Нанесён».`,
@@ -1861,11 +1861,11 @@ Deno.serve(async (req: Request) => {
     const missing = required.filter(([, value]) => !String(value ?? '').trim()).map(([label]) => label)
     if (missing.length > 0) return err(`Заполните: ${missing.join(', ')}`)
     const { data: itemRows, error: itemsError } = await svc.from('transgran_items')
-      .select('id,kiz_raw,kiz_normalized,gtin,validation_level').eq('shipment_id', shipmentId).order('created_at')
+      .select('id,kiz_raw,kiz_normalized,gtin,validation_level,issues').eq('shipment_id', shipmentId).order('created_at')
     if (itemsError || !itemRows?.length) return err('В трансгране нет КИЗов')
     if (itemRows.length > 30000) return err('В одном документе Teksher не больше 30 000 КИЗ.')
     if (itemRows.some((item) => item.validation_level === 'unchecked')) return err('Сначала проверьте все КИЗы.')
-    if (itemRows.some((item) => item.validation_level === 'error')) return err('Отправка закрыта: в документе есть КИЗы с ошибкой.')
+    if (itemRows.some((item) => item.validation_level === 'error' || (Array.isArray(item.issues) && item.issues.some((issue) => asObject(issue).code === 'already_in_transgran')))) return err('Отправка закрыта: в документе есть КИЗы с ошибкой.')
     if (shipment.source_kind !== 'operation' && shipment.scheme === 'fbo') {
       const { data: supply } = await svc.from('fulfillment_supplies').select('wb_supply_id').eq('id', shipment.fulfillment_supply_id).maybeSingle()
       const wbId = String(supply?.wb_supply_id ?? '').trim()

@@ -494,8 +494,7 @@ export type TripStatus = "Формируется" | "Отправлен" | "Пр
 export interface Trip {
   id: string;
   account_id: string;
-  draft_number: number;
-  trip_number: string | null;
+  trip_number: string;
   carrier: string;
   departure_date: string | null;
   arrived_at: string | null;

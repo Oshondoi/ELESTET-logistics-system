@@ -1,5 +1,11 @@
 # Supabase Schema
 
+## Trip numbers and transgran delete (applied to production 21.12.2026)
+
+- Patch `supabase/patch_trip_number_on_create.sql`. `next_trip_number(account_id)` issues the next free trip number under an advisory lock. Sequence is `A1`…`A9999`, then `B1`. `create_trip` writes that number immediately. `update_trip_status` no longer assigns `trip_number`. Existing trips without a number were numbered by original `created_at`, then `id`. `draft_number` is dropped. `trips.trip_number` is `NOT NULL` and unique per account.
+- Patch `supabase/patch_transgran_delete_draft.sql`. `delete_transgran_shipment(uuid)` is security definer. A member may delete a shipment only while `teksher_operation_id` is null. The function then deletes that shipment's events, items and the shipment. Event delete is allowed only while `transgran.allow_event_delete` is `on`. After delete those KIZs can enter a new document. `authenticated` can execute the function.
+- `teksher-auth` version 68 writes `already_in_transgran` as an error and refuses send when any item has that code. Business rules: `memory-bank/components/kiz.md` and `memory-bank/components/shipments.md`.
+
 ## Weekly WB finance report (applied to production 16.12.2026)
 
 - Patches: `supabase/patch_wb_finance_document.sql`, `patch_wb_finance_report_presence.sql`, `patch_wb_finance_report_profit.sql`, `patch_wb_finance_report_costs.sql`, `patch_wb_finance_report_sheet.sql`, `patch_wb_finance_report_ads.sql`, `patch_wb_finance_report_deductions.sql`. On 17.12.2026 also `patch_wb_finance_report_summary_ads.sql` and `patch_wb_finance_report_storage.sql`. Summary ads keep document charges apart from cabinet ads. Storage weights are `warehousePrice` scaled by 1e8.
@@ -162,7 +168,7 @@
 - `fulfillment_kiz_pairs` stores the physical `box + product barcode + original/normalized KIZ` relationship, GTIN/serial, product/hierarchy snapshots, operator and scanner identity, and `draft/committed/deleted/replaced` lifecycle. `fulfillment_kiz_events` is immutable audit history.
 - KIZ intake preserves meaningful GS1 separators, rejects duplicate active codes and separates scanning from final box commit. Product/GTIN links can be prepared and confirmed, but physical intake does not require a currently available Teksher cabinet.
 - Parent removal and Excel content replacement move affected KIZ to `deleted/replaced` through audited database paths. FBO shipping is blocked while the supply has unresolved `draft` pairs.
-- Historical 17–22.09.2026 shape: `transgran_shipments` then allowed only FBO and FBS source kinds. From 10.12.2026 an operation source is also allowed; see the top section. Events still cannot be edited or deleted.
+- Historical 17–22.09.2026 shape: `transgran_shipments` then allowed only FBO and FBS source kinds. From 10.12.2026 an operation source is also allowed; see the top section. Events still cannot be edited. From 21.12.2026 a controlled delete of an unsent document may remove its events; see the top section.
 - Teksher operation lifecycle and СПОТ lifecycle are distinct: diagnostic/create/sync/cancel belongs to Teksher, while СПОТ channel, carrier, vehicle, QR and customs declarations are stored separately.
 - Relevant patches: `patch_fulfillment_kiz_inventory.sql`, `patch_fulfillment_kiz_gtin_links.sql`, `patch_fulfillment_kiz_independent_of_teksher.sql`, `patch_transgran_workflow.sql`, `patch_teksher_emission_product_groups.sql`.
 - These migrations exist in `origin/main`; their exact deployed production version was not independently revalidated during the 24.09.2026 Memory Bank audit and must be checked before a future backend change.

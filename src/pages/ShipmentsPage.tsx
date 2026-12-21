@@ -821,7 +821,7 @@ export const ShipmentsPage = ({
             value={bulkMoveTargetTripId}
             onChange={(e) => setBulkMoveTargetTripId(e.target.value)}
             options={trips.map((t) => ({
-              label: t.trip_number ? `Рейс ${t.trip_number}` : `Черновик-${t.draft_number}`,
+              label: `Рейс ${t.trip_number}`,
               value: t.id,
             }))}
           />

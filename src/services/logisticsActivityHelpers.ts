@@ -1,8 +1,8 @@
 import type { Trip, TripLine } from '../types'
 import { writeLogisticsActivity } from './logisticsActivityService'
 
-export const tripLabel = (trip: Pick<Trip, 'trip_number' | 'draft_number'>) =>
-  trip.trip_number ? `Рейс ${trip.trip_number}` : `Черновик-${trip.draft_number}`
+export const tripLabel = (trip: Pick<Trip, 'trip_number'>) =>
+  `Рейс ${trip.trip_number}`
 
 export const lineLabel = (line: Pick<TripLine, 'shipment_number'>) =>
   `Поставка S-${line.shipment_number}`

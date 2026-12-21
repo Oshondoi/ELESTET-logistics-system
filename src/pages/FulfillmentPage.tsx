@@ -137,6 +137,7 @@ import {
   setTripLineFulfillmentBatch,
   updateTripLineTripId,
   updateTripLineWeight,
+  updateTripLineWbSupplyId,
 } from "../services/tripService";
 import {
   fetchWorkTariffs,
@@ -174,6 +175,7 @@ import { ServiceRequestsPanel } from "../components/fulfillment/ServiceRequestsP
 import { PhoneBoxCamera } from "../components/fulfillment/PhoneBoxCamera";
 import { PipelineStageFloors } from "../components/fulfillment/PipelineStageFloors";
 import { FulfillmentSupplyExcelExport } from "../components/fulfillment/FulfillmentSupplyExcelExport";
+import { WbSupplyIdButton } from "../components/trips/TripTable";
 import { downloadBoxesTemplate } from "../lib/wbExcelExport";
 import {
   BARCODE_EXPORT_COLUMNS,
@@ -633,17 +635,15 @@ const linkedSupplyTrip = (
   );
 
 const boxTripLabel = (
-  trip: { trip_number: string | null; draft_number: number } | undefined,
+  trip: { trip_number: string | null } | undefined,
 ) => {
-  if (!trip) return "—";
-  if (trip.trip_number) return `Рейс ${trip.trip_number}`;
-  return `Черновик-${trip.draft_number}`;
+  if (!trip?.trip_number) return "—";
+  return `Рейс ${trip.trip_number}`;
 };
 
 type TripSheetFact = {
   carrier: string;
   trip_number: string | null;
-  draft_number: number;
 };
 
 const loadSupplyTripFacts = async (
@@ -717,13 +717,12 @@ const loadSupplyTripFacts = async (
   if (supabase && tripIds.length > 0) {
     const { data } = await supabase
       .from("trips")
-      .select("id, carrier, trip_number, draft_number")
+      .select("id, carrier, trip_number")
       .in("id", tripIds);
     (data ?? []).forEach((row) => {
       facts.set(row.id, {
         carrier: (row.carrier ?? "").trim(),
         trip_number: row.trip_number,
-        draft_number: row.draft_number,
       });
     });
   }
@@ -746,7 +745,6 @@ const tripFactForSupply = (
   return {
     carrier: fresh?.carrier || memory?.carrier?.trim() || "",
     trip_number: fresh?.trip_number ?? memory?.trip_number ?? null,
-    draft_number: fresh?.draft_number ?? memory?.draft_number ?? 0,
     found: Boolean(fresh || memory),
   };
 };
@@ -1738,7 +1736,7 @@ const BatchDetailModal = ({
         if (!batch.trip_id) return "";
         const found = trips.find((t) => t.id === batch.trip_id);
         if (!found) return "Рейс (сохранён)";
-        return `${found.trip_number ?? `Рейс #${found.draft_number}`}${found.carrier ? ` · ${found.carrier}` : ""}${found.departure_date ? ` · ${new Date(found.departure_date).toLocaleDateString("ru-RU")}` : ""}`;
+        return `Рейс ${found.trip_number}${found.carrier ? ` · ${found.carrier}` : ""}${found.departure_date ? ` · ${new Date(found.departure_date).toLocaleDateString("ru-RU")}` : ""}`;
       })(),
     },
   ]);
@@ -2054,7 +2052,7 @@ const BatchDetailModal = ({
     return [...unique.values()];
   }, [trips, localDraftTrips]);
   const formatTripLabel = (trip: TripWithLines) =>
-    `${trip.trip_number ?? `Рейс #${trip.draft_number}`}${trip.carrier ? ` · ${trip.carrier}` : ""}${trip.departure_date ? ` · ${new Date(trip.departure_date).toLocaleDateString("ru-RU")}` : ""}`;
+    `Рейс ${trip.trip_number}${trip.carrier ? ` · ${trip.carrier}` : ""}${trip.departure_date ? ` · ${new Date(trip.departure_date).toLocaleDateString("ru-RU")}` : ""}`;
   const openSupplyTransfer = (supply: FulfillmentSupplyWithBoxes) => {
     const availableIds = new Set(transferTrips.map((trip) => trip.id));
     const usedTripIds = [
@@ -3157,7 +3155,7 @@ const BatchDetailModal = ({
         const newSlots: TripSlot[] = uniqueTripIds.map((tid, i) => {
           const found = trips.find((t) => t.id === tid);
           const label = found
-            ? `${found.trip_number ?? `Рейс #${found.draft_number}`}${found.carrier ? ` · ${found.carrier}` : ""}${found.departure_date ? ` · ${new Date(found.departure_date).toLocaleDateString("ru-RU")}` : ""}`
+            ? `Рейс ${found.trip_number}${found.carrier ? ` · ${found.carrier}` : ""}${found.departure_date ? ` · ${new Date(found.departure_date).toLocaleDateString("ru-RU")}` : ""}`
             : "Рейс (сохранён)";
           return { slotId: `slot-${i}`, tripId: tid, tripLabel: label };
         });
@@ -11087,12 +11085,7 @@ const BatchDetailModal = ({
                     const q = tripSearch.trim().toLowerCase();
                     const filtered = q
                       ? baseList.filter((t) => {
-                          const num = (
-                            t.trip_number ?? `Черновик-${t.draft_number}`
-                          ).toLowerCase();
-                          const draftLabel = t.draft_number
-                            ? `рейс #${t.draft_number}`
-                            : "";
+                          const num = t.trip_number.toLowerCase();
                           const carrier = (t.carrier ?? "").toLowerCase();
                           const date = t.departure_date
                             ? new Date(t.departure_date).toLocaleDateString(
@@ -11101,7 +11094,6 @@ const BatchDetailModal = ({
                             : "";
                           return (
                             num.includes(q) ||
-                            draftLabel.includes(q) ||
                             carrier.includes(q) ||
                             date.includes(q)
                           );
@@ -11128,7 +11120,7 @@ const BatchDetailModal = ({
                           return filtered
                             .filter((t) => !otherUsedTripIds.has(t.id))
                             .map((t) => {
-                              const label = `${t.trip_number ?? `Рейс #${t.draft_number}`}${t.carrier ? ` · ${t.carrier}` : ""}${t.departure_date ? ` · ${new Date(t.departure_date).toLocaleDateString("ru-RU")}` : ""}`;
+                              const label = `Рейс ${t.trip_number}${t.carrier ? ` · ${t.carrier}` : ""}${t.departure_date ? ` · ${new Date(t.departure_date).toLocaleDateString("ru-RU")}` : ""}`;
                               const isSelected =
                                 tripSlots.find(
                                   (s) => s.slotId === tripPickerSlotId,
@@ -11162,8 +11154,7 @@ const BatchDetailModal = ({
                                     <p
                                       className={`text-sm font-medium ${isSelected ? "text-blue-700" : "text-slate-800"}`}
                                     >
-                                      {t.trip_number ??
-                                        `Рейс #${t.draft_number}`}
+                                      Рейс {t.trip_number}
                                     </p>
                                     {(t.carrier || t.departure_date) && (
                                       <p className="text-xs text-slate-400">
@@ -11199,7 +11190,7 @@ const BatchDetailModal = ({
                           carrier: "",
                           comment: "",
                         });
-                        const label = `Рейс #${newTrip.draft_number} (черновик)`;
+                        const label = `Рейс ${newTrip.trip_number}`;
                         const newTripWithLines: TripWithLines = {
                           ...newTrip,
                           lines: [],
@@ -11241,7 +11232,7 @@ const BatchDetailModal = ({
                         >
                           <path d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5Z" />
                         </svg>
-                        Создать новый рейс (черновик)
+                        Создать новый рейс
                       </>
                     )}
                   </button>
@@ -12674,6 +12665,21 @@ const BatchDetailModal = ({
                                   <path d="M15 13h2M15 16h2M15 19h2" />
                                 </svg>
                               </button>
+                              <WbSupplyIdButton
+                                wbSupplyId={linkedLine?.wb_supply_id || supply.wb_supply_id}
+                                onSave={async (id) => {
+                                  if (!linkedLine) throw new Error("Поставка ещё не передана в логистику");
+                                  await updateTripLineWbSupplyId(accountId, linkedLine.id, id);
+                                  await onRefreshTrips?.();
+                                  setSupplies(await fetchSupplies(batch.id, displayPipelineStage?.id ?? null));
+                                }}
+                                onClear={async () => {
+                                  if (!linkedLine) throw new Error("Поставка ещё не передана в логистику");
+                                  await updateTripLineWbSupplyId(accountId, linkedLine.id, null);
+                                  await onRefreshTrips?.();
+                                  setSupplies(await fetchSupplies(batch.id, displayPipelineStage?.id ?? null));
+                                }}
+                              />
                             </div>
                             {canTransferLateSupply && (
                               <button
@@ -13081,7 +13087,6 @@ const BatchDetailModal = ({
                 {boxPrintSupplyIds && (
                   <BoxBarcodePrintDialog
                     supplyIds={boxPrintSupplyIds}
-                    allowSupplyMapping
                     onClose={() => setBoxPrintSupplyIds(null)}
                     onSaved={() => {
                       void fetchSupplies(batch.id)
@@ -18185,8 +18190,7 @@ const BatchDetailModal = ({
                                     <p className="text-xs text-slate-500">
                                       Рейс:{" "}
                                       <span className="font-medium text-slate-800">
-                                        {linkedTrip.trip_number ??
-                                          `#${linkedTrip.draft_number}`}
+                                        {linkedTrip.trip_number}
                                       </span>
                                     </p>
                                     <p className="text-xs text-slate-500">
@@ -18319,8 +18323,7 @@ const BatchDetailModal = ({
                                       <p className="text-xs text-slate-600">
                                         Рейс:{" "}
                                         <span className="font-medium text-slate-800">
-                                          {linkedTrip.trip_number ??
-                                            `#${linkedTrip.draft_number}`}
+                                          {linkedTrip.trip_number}
                                         </span>
                                       </p>
                                     ) : (

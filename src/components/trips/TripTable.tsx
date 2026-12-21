@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { cn, formatDate, pluralRu } from '../../lib/utils'
 import type { ColumnConfig, CustomColDef } from '../../services/columnConfigService'
@@ -78,7 +78,10 @@ const CommentCell = ({ text, className }: { text: string | null | undefined; cla
   )
 }
 
-const WbSupplyIdButton = ({
+const WB_POP_W = 240
+const WB_POP_GAP = 12
+
+export const WbSupplyIdButton = ({
   wbSupplyId,
   onSave,
   onClear,
@@ -94,6 +97,7 @@ const WbSupplyIdButton = ({
   const [error, setError] = useState<string | null>(null)
   const [popPos, setPopPos] = useState({ top: 0, left: 0 })
   const btnRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!showInput) return
@@ -107,12 +111,24 @@ const WbSupplyIdButton = ({
     return () => document.removeEventListener('mousedown', handler)
   }, [showInput])
 
+  const placePopup = () => {
+    if (!btnRef.current) return
+    const rect = btnRef.current.getBoundingClientRect()
+    const popH = popRef.current?.offsetHeight ?? 0
+    const left = rect.right + WB_POP_GAP + WB_POP_W > window.innerWidth
+      ? rect.left - WB_POP_GAP - WB_POP_W
+      : rect.right + WB_POP_GAP
+    const top = Math.min(rect.top, window.innerHeight - popH - WB_POP_GAP)
+    setPopPos({ top, left })
+  }
+
+  useLayoutEffect(() => {
+    if (showInput) placePopup()
+  }, [showInput, error, wbSupplyId])
+
   const open = () => {
     if (showInput) { setShowInput(false); return }
     if (!btnRef.current) return
-    const rect = btnRef.current.getBoundingClientRect()
-    const left = Math.min(rect.left, window.innerWidth - 248)
-    setPopPos({ top: rect.bottom + 4, left: Math.max(8, left) })
     setInputValue(wbSupplyId ?? '')
     setError(null)
     setShowInput(true)
@@ -166,6 +182,7 @@ const WbSupplyIdButton = ({
       </button>
       {showInput && createPortal(
         <div
+          ref={popRef}
           data-wb-popup
           style={{ position: 'fixed', top: popPos.top, left: popPos.left, zIndex: 9999 }}
           onMouseDown={(e) => e.stopPropagation()}
@@ -699,7 +716,7 @@ export const TripTable = ({
       tripId: trip.id,
       title: 'Удалить рейс?',
       description: (() => {
-        const label = trip.trip_number ? `Рейс ${trip.trip_number}` : `Черновик-${trip.draft_number}`
+        const label = `Рейс ${trip.trip_number}`
         return trip.lines.length > 0
           ? `${label} и все вложенные поставки будут удалены. Это действие нельзя отменить.`
           : `${label} будет удалён. Это действие нельзя отменить.`
@@ -908,7 +925,7 @@ export const TripTable = ({
                             type="checkbox"
                             checked={selectedTripIds.has(trip.id)}
                             onChange={(event) => onToggleTripSelection(trip.id, event.target.checked)}
-                            aria-label={trip.trip_number ? `Выбрать рейс ${trip.trip_number}` : `Выбрать черновик-${trip.draft_number}`}
+                            aria-label={`Выбрать рейс ${trip.trip_number}`}
                             className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0 focus:ring-offset-0"
                           />
                         </div>
@@ -925,11 +942,7 @@ export const TripTable = ({
                         <path d="m9 18 6-6-6-6" />
                       </svg>
                     </td>
-                    <td className="px-3 py-3.5">{trip.trip_number
-                        ? <span className="font-bold text-slate-900">Рейс {trip.trip_number}</span>
-                        : <span className="font-medium text-slate-400">Черновик-{trip.draft_number}</span>
-                      }
-                    </td>
+                    <td className="px-3 py-3.5"><span className="font-bold text-slate-900">Рейс {trip.trip_number}</span></td>
                     {!tripHidden.has('carrier') && <td className="px-3 py-3.5">{trip.carrier}</td>}
                     {!tripHidden.has('departure_date') && (
                       <td className="px-3 py-3.5 text-slate-600">
@@ -977,7 +990,7 @@ export const TripTable = ({
                                     trip.id,
                                     field,
                                     nextDate,
-                                    trip.trip_number ? `Рейс ${trip.trip_number}` : `Черновик-${trip.draft_number}`,
+                                    `Рейс ${trip.trip_number}`,
                                     date,
                                   )
                                   : undefined}
@@ -1035,8 +1048,8 @@ export const TripTable = ({
                           )}
                           <button
                             type="button"
-                            aria-label={trip.trip_number ? `Редактировать рейс ${trip.trip_number}` : `Редактировать черновик-${trip.draft_number}`}
-                            title={selectedLineIds.size > 0 ? 'Снимите галочки с поставок чтобы редактировать рейс' : trip.trip_number ? `Редактировать рейс ${trip.trip_number}` : `Редактировать черновик-${trip.draft_number}`}
+                            aria-label={`Редактировать рейс ${trip.trip_number}`}
+                            title={selectedLineIds.size > 0 ? 'Снимите галочки с поставок чтобы редактировать рейс' : `Редактировать рейс ${trip.trip_number}`}
                             className={`flex h-8 w-8 items-center justify-center rounded-xl transition ${
                               selectedLineIds.size === 0
                                 ? 'text-slate-300 hover:bg-blue-50 hover:text-blue-500'
@@ -1051,8 +1064,8 @@ export const TripTable = ({
                           </button>
                           <button
                             type="button"
-                            aria-label={trip.trip_number ? `Удалить рейс ${trip.trip_number}` : `Удалить черновик-${trip.draft_number}`}
-                            title={selectedLineIds.size > 0 ? 'Снимите галочки с поставок чтобы удалить рейс' : trip.trip_number ? `Удалить рейс ${trip.trip_number}` : `Удалить черновик-${trip.draft_number}`}
+                            aria-label={`Удалить рейс ${trip.trip_number}`}
+                            title={selectedLineIds.size > 0 ? 'Снимите галочки с поставок чтобы удалить рейс' : `Удалить рейс ${trip.trip_number}`}
                             className={`flex h-8 w-8 items-center justify-center rounded-xl transition ${
                               canDeleteTrip && selectedLineIds.size === 0
                                 ? 'text-slate-300 hover:bg-rose-50 hover:text-rose-500'
@@ -1123,7 +1136,7 @@ export const TripTable = ({
                                         type="checkbox"
                                         checked={areAllTripLinesSelected}
                                         onChange={(event) => onToggleTripLinesSelection(trip.id, event.target.checked)}
-                                        aria-label={trip.trip_number ? `Выбрать все поставки рейса ${trip.trip_number}` : `Выбрать все поставки черновика-${trip.draft_number}`}
+                                        aria-label={`Выбрать все поставки рейса ${trip.trip_number}`}
                                         className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0 focus:ring-offset-0"
                                       />
                                     </div>

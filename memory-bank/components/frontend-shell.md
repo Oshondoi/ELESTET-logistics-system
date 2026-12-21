@@ -1,5 +1,9 @@
 # Frontend Shell
 
+## Home dashboards — 21.12.2026
+
+- `/` is the dashboards page. Main tabs: «Основной», «Производство», «Фулфилмент», «Перевозка», «WB данные». The previous home cards sit in «Основной». The «В пути» card reads trip lines with status «В пути». Icon rule: `memory-bank/components/elestet-design.md`.
+
 ## Request workflow update — 30.09.2026
 
 - Local request UI adds rejected-request reassignment, single-device correction drafts and flush-on-close. Intake catalog now searches actual selected-store products; HID/barcode entry and the camera/serial paths remain available.
