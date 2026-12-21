@@ -2349,7 +2349,6 @@ const BatchDetailModal = ({
   const ownSupplyDestinationWarehouses = useMemo(
     () =>
       receptionWmsWarehouses
-        .filter((warehouse) => warehouse.fbs_enabled)
         .map((warehouse) => ({
           id: warehouse.id,
           name: warehouse.name,
@@ -12452,7 +12451,7 @@ const BatchDetailModal = ({
                               <p className="px-4 py-3 text-sm text-slate-400">
                                 {supplyDestinationType === "fbs" &&
                                 warehouseSearch.trim() === ""
-                                  ? "Нет складов с включённым режимом FBS"
+                                  ? "Нет своих складов"
                                   : "Ничего не найдено"}
                               </p>
                             ) : (
@@ -12996,7 +12995,7 @@ const BatchDetailModal = ({
                                     <p className="px-4 py-3 text-sm text-slate-400">
                                       {supplyDestinationEdit.type === "fbs" &&
                                       supplyDestinationEdit.search.trim() === ""
-                                        ? "Нет своих складов с включённым режимом FBS"
+                                        ? "Нет своих складов"
                                         : "Ничего не найдено"}
                                     </p>
                                   ) : (
