@@ -11,6 +11,7 @@
 -- Acquiring is the payment-service fee: sales added, returns subtracted, document type only.
 -- deliveryAmount lives on the logistics lines. A return document is not that denominator.
 -- Voluntary return compensation stays inside sales pieces and for-pay. The sheet also returns its own pieces and money.
+-- Paid acceptance is paidAcceptance on the same stored detail rows. The article and barcode sheets sum it.
 
 drop function if exists public.wb_finance_report_sheet(uuid, text, text);
 
@@ -151,6 +152,7 @@ begin
         else 0
       end as return_amount_cents,
       public.wb_money_cents(raw->>'penalty') as penalty_cents,
+      public.wb_money_cents(raw->>'paidAcceptance') as acceptance_cents,
       coalesce(nullif(btrim(raw->>'bonusTypeName'), ''), nullif(btrim(raw->>'sellerOperName'), ''), 'Штраф') as penalty_reason,
       rrd_id,
       coalesce(nullif(raw->>'deliveryAmount', ''), '0')::numeric as delivery_qty,
@@ -223,6 +225,7 @@ begin
       coalesce(sum(sold_amount_cents), 0) as sold_amount_cents,
       coalesce(sum(return_amount_cents), 0) as return_amount_cents,
       coalesce(sum(penalty_cents), 0) as penalty_cents,
+      coalesce(sum(acceptance_cents), 0) as acceptance_cents,
       coalesce(
         jsonb_agg(
           jsonb_build_object(
@@ -286,6 +289,7 @@ begin
     'logistics_to_qty', logistics_to_qty::bigint::text,
     'acquiring_cents', acquiring_cents::bigint::text,
     'after_logistics_cents', (for_pay_cents - logistics_cents)::bigint::text,
+    'acceptance_cents', acceptance_cents::bigint::text,
     'penalty_cents', penalty_cents::bigint::text,
     'penalty_lines', penalty_lines,
     'delivery_qty', delivery_qty::bigint::text,

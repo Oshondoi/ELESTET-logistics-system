@@ -156,6 +156,7 @@ export interface FinanceSheetRow {
   logistics_to_qty?: string | null
   logistics_sum_cents?: string | null
   logistics_sum_qty?: string | null
+  logistics_sum_rate?: string | null
   acquiring_cents?: string | null
   acquiring_rate?: string | null
   commission_cents?: string | null

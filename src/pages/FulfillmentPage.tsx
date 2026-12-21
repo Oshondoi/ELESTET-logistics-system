@@ -333,6 +333,160 @@ const STAGE_LABELS_TO: Partial<Record<FulfillmentStage, string>> = {
 type AddMode = "barcode" | "bulk" | "catalog" | "boxes";
 type ReceptionTab = "declared" | "actual";
 type SupplyDestinationType = "fbo" | "fbs";
+type SupplyDestinationOption = {
+  id: string;
+  name: string;
+  type: SupplyDestinationType;
+};
+
+const supplyDestinationPayload = (warehouse: SupplyDestinationOption) => ({
+  warehouse_id: warehouse.type === "fbo" ? warehouse.id : null,
+  warehouse_name: warehouse.name,
+  destination_type: warehouse.type,
+  destination_wms_warehouse_id: warehouse.type === "fbs" ? warehouse.id : null,
+});
+
+const SupplyDestinationMenu = ({
+  type,
+  warehouses,
+  selectedId,
+  search,
+  open,
+  disabled = false,
+  onOpen,
+  onSearch,
+  onClose,
+  onSelect,
+}: {
+  type: SupplyDestinationType;
+  warehouses: SupplyDestinationOption[];
+  selectedId: string;
+  search: string;
+  open: boolean;
+  disabled?: boolean;
+  onOpen: () => void;
+  onSearch: (value: string) => void;
+  onClose: () => void;
+  onSelect: (warehouse: SupplyDestinationOption) => void;
+}) => {
+  const selected =
+    warehouses.find((warehouse) => warehouse.id === selectedId) ?? null;
+  const visible = warehouses.filter((warehouse) =>
+    warehouse.name.toLowerCase().includes(search.toLowerCase()),
+  );
+  return (
+    <div className="relative flex-1 min-w-0">
+      {open ? (
+        <div className="flex items-center gap-2 rounded-xl border border-blue-400 ring-2 ring-blue-100 px-2.5 py-1.5 bg-white">
+          <svg
+            className="h-3.5 w-3.5 flex-shrink-0 text-slate-400"
+            viewBox="0 0 20 20"
+            fill="currentColor"
+          >
+            <path
+              fillRule="evenodd"
+              d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z"
+              clipRule="evenodd"
+            />
+          </svg>
+          <input
+            autoFocus
+            type="text"
+            placeholder="Поиск склада…"
+            value={search}
+            onChange={(event) => onSearch(event.target.value)}
+            onBlur={(event) => {
+              if (
+                !event.currentTarget
+                  .closest("[data-warehouse-dropdown]")
+                  ?.contains(event.relatedTarget as Node)
+              ) {
+                onClose();
+              }
+            }}
+            className="flex-1 text-sm outline-none bg-transparent text-slate-800 placeholder-slate-400 min-w-0"
+          />
+          <button
+            type="button"
+            onMouseDown={(event) => {
+              event.preventDefault();
+              onClose();
+            }}
+            className="text-slate-400 hover:text-slate-600 flex-shrink-0"
+          >
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+            >
+              <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
+            </svg>
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onOpen}
+          className="w-full flex items-center justify-between rounded-xl border border-slate-200 hover:border-slate-300 px-2.5 py-1.5 text-sm outline-none transition-colors bg-white disabled:bg-slate-50"
+        >
+          <span
+            className={
+              selected ? "text-slate-700 truncate" : "text-slate-400"
+            }
+          >
+            {selected
+              ? selected.name
+              : type === "fbo"
+                ? "— склад WB (FBO) —"
+                : "— склад ELESTET (FBS) —"}
+          </span>
+          <svg
+            className="ml-2 h-3.5 w-3.5 flex-shrink-0 text-slate-400"
+            viewBox="0 0 20 20"
+            fill="currentColor"
+          >
+            <path
+              fillRule="evenodd"
+              d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
+              clipRule="evenodd"
+            />
+          </svg>
+        </button>
+      )}
+      {open && (
+        <div
+          data-warehouse-dropdown
+          className="absolute left-0 top-full z-50 mt-1.5 w-full min-w-[220px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-200/60"
+        >
+          <div className="max-h-52 overflow-y-auto py-1">
+            {visible.length === 0 ? (
+              <p className="px-4 py-3 text-sm text-slate-400">
+                {type === "fbs" && search.trim() === ""
+                  ? "Нет своих складов"
+                  : "Ничего не найдено"}
+              </p>
+            ) : (
+              visible.map((warehouse) => (
+                <button
+                  key={warehouse.id}
+                  type="button"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    onSelect(warehouse);
+                  }}
+                  className={`w-full px-4 py-2.5 text-left text-sm transition-colors hover:bg-blue-50 hover:text-blue-700 ${selectedId === warehouse.id ? "bg-blue-50 font-medium text-blue-700" : "text-slate-700"}`}
+                >
+                  {warehouse.name}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const STATUS_LABELS: Record<string, string> = {
   active: "В работе",
@@ -2424,13 +2578,7 @@ const BatchDetailModal = ({
     }
 
     const nextDestination = selectedEditedSupplyDestination;
-    const nextValues = {
-      warehouse_id: nextDestination.type === "fbo" ? nextDestination.id : null,
-      warehouse_name: nextDestination.name,
-      destination_type: nextDestination.type,
-      destination_wms_warehouse_id:
-        nextDestination.type === "fbs" ? nextDestination.id : null,
-    };
+    const nextValues = supplyDestinationPayload(nextDestination);
     const previousValues = {
       warehouse_id: supply.warehouse_id,
       warehouse_name: supply.warehouse_name,
@@ -2459,25 +2607,12 @@ const BatchDetailModal = ({
         persistedSupplyUpdated = true;
       }
 
-      if (linkedTrip && linkedLine) {
-        await onEditTripLine(linkedTrip.id, linkedLine.id, {
-          store_id: linkedLine.store_id,
-          destination_warehouse: nextDestination.name,
-          transfer_to_account_id: linkedLine.transfer_to_account_id,
-          box_qty: linkedLine.box_qty,
-          units_qty: linkedLine.units_qty,
-          units_total: linkedLine.units_total,
-          arrived_box_qty: linkedLine.arrived_box_qty,
-          weight: linkedLine.weight ?? 0,
-          planned_marketplace_delivery_date:
-            linkedLine.planned_marketplace_delivery_date ?? "",
-          arrival_date: linkedLine.arrival_date ?? "",
-          reception_date: linkedLine.reception_date ?? "",
-          shipped_date: linkedLine.shipped_date ?? "",
-          status: linkedLine.status,
-          payment_status: linkedLine.payment_status,
-          comment: linkedLine.comment,
-        });
+      if (linkedLine && supabase) {
+        const { error: tripLineError } = await supabase
+          .from("trip_lines")
+          .update({ destination_warehouse: nextDestination.name })
+          .eq("id", linkedLine.id);
+        if (tripLineError) throw tripLineError;
       }
 
       setSupplies((current) =>
@@ -2501,7 +2636,12 @@ const BatchDetailModal = ({
       const message =
         reason instanceof Error
           ? reason.message
-          : "Не удалось изменить склад назначения";
+          : reason &&
+              typeof reason === "object" &&
+              "message" in reason &&
+              typeof reason.message === "string"
+            ? reason.message
+            : "Не удалось изменить склад назначения";
       setSupplyDestinationEditError(
         rollbackFailed
           ? `${message}. Не удалось автоматически восстановить прежнее назначение — обновите страницу.`
@@ -12352,135 +12492,27 @@ const BatchDetailModal = ({
                 {/* Тулбар: склад + кнопка добавить */}
                 <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2">
                   {canManageStageData && (
-                    <div className="relative flex-1 min-w-0">
-                      {isWarehouseDropdownOpen ? (
-                        <div className="flex items-center gap-2 rounded-xl border border-blue-400 ring-2 ring-blue-100 px-2.5 py-1.5 bg-white">
-                          <svg
-                            className="h-3.5 w-3.5 flex-shrink-0 text-slate-400"
-                            viewBox="0 0 20 20"
-                            fill="currentColor"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z"
-                              clipRule="evenodd"
-                            />
-                          </svg>
-                          <input
-                            autoFocus
-                            type="text"
-                            placeholder="Поиск склада…"
-                            value={warehouseSearch}
-                            onChange={(e) => setWarehouseSearch(e.target.value)}
-                            onBlur={(e) => {
-                              if (
-                                !e.currentTarget
-                                  .closest("[data-warehouse-dropdown]")
-                                  ?.contains(e.relatedTarget as Node)
-                              ) {
-                                setIsWarehouseDropdownOpen(false);
-                                setWarehouseSearch("");
-                              }
-                            }}
-                            className="flex-1 text-sm outline-none bg-transparent text-slate-800 placeholder-slate-400 min-w-0"
-                          />
-                          <button
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setIsWarehouseDropdownOpen(false);
-                              setWarehouseSearch("");
-                            }}
-                            className="text-slate-400 hover:text-slate-600 flex-shrink-0"
-                          >
-                            <svg
-                              className="h-3.5 w-3.5"
-                              viewBox="0 0 20 20"
-                              fill="currentColor"
-                            >
-                              <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
-                            </svg>
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsWarehouseDropdownOpen(true);
-                            setWarehouseSearch("");
-                          }}
-                          className="w-full flex items-center justify-between rounded-xl border border-slate-200 hover:border-slate-300 px-2.5 py-1.5 text-sm outline-none transition-colors bg-white"
-                        >
-                          <span
-                            className={
-                              selectedWarehouseId
-                                ? "text-slate-700 truncate"
-                                : "text-slate-400"
-                            }
-                          >
-                            {selectedSupplyDestination
-                              ? selectedSupplyDestination.name
-                              : supplyDestinationType === "fbo"
-                                ? "— склад WB (FBO) —"
-                                : "— склад ELESTET (FBS) —"}
-                          </span>
-                          <svg
-                            className="ml-2 h-3.5 w-3.5 flex-shrink-0 text-slate-400"
-                            viewBox="0 0 20 20"
-                            fill="currentColor"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
-                              clipRule="evenodd"
-                            />
-                          </svg>
-                        </button>
-                      )}
-                      {isWarehouseDropdownOpen && (
-                        <div
-                          data-warehouse-dropdown
-                          className="absolute left-0 top-full z-50 mt-1.5 w-full min-w-[220px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-200/60"
-                        >
-                          <div className="max-h-52 overflow-y-auto py-1">
-                            {supplyDestinationWarehouses.filter((w) =>
-                              w.name
-                                .toLowerCase()
-                                .includes(warehouseSearch.toLowerCase()),
-                            ).length === 0 ? (
-                              <p className="px-4 py-3 text-sm text-slate-400">
-                                {supplyDestinationType === "fbs" &&
-                                warehouseSearch.trim() === ""
-                                  ? "Нет своих складов"
-                                  : "Ничего не найдено"}
-                              </p>
-                            ) : (
-                              supplyDestinationWarehouses
-                                .filter((w) =>
-                                  w.name
-                                    .toLowerCase()
-                                    .includes(warehouseSearch.toLowerCase()),
-                                )
-                                .map((w) => (
-                                  <button
-                                    key={w.id}
-                                    type="button"
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      setSelectedWarehouseId(w.id);
-                                      setIsWarehouseDropdownOpen(false);
-                                      setWarehouseSearch("");
-                                    }}
-                                    className={`w-full px-4 py-2.5 text-left text-sm transition-colors hover:bg-blue-50 hover:text-blue-700 ${selectedWarehouseId === w.id ? "bg-blue-50 font-medium text-blue-700" : "text-slate-700"}`}
-                                  >
-                                    {w.name}
-                                  </button>
-                                ))
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                    <SupplyDestinationMenu
+                      type={supplyDestinationType}
+                      warehouses={supplyDestinationWarehouses}
+                      selectedId={selectedWarehouseId}
+                      search={warehouseSearch}
+                      open={isWarehouseDropdownOpen}
+                      onOpen={() => {
+                        setIsWarehouseDropdownOpen(true);
+                        setWarehouseSearch("");
+                      }}
+                      onSearch={setWarehouseSearch}
+                      onClose={() => {
+                        setIsWarehouseDropdownOpen(false);
+                        setWarehouseSearch("");
+                      }}
+                      onSelect={(warehouse) => {
+                        setSelectedWarehouseId(warehouse.id);
+                        setIsWarehouseDropdownOpen(false);
+                        setWarehouseSearch("");
+                      }}
+                    />
                   )}
                   {canManageStageData && (
                     <div className="flex flex-shrink-0 items-center rounded-xl bg-slate-100 p-1">
@@ -12521,11 +12553,7 @@ const BatchDetailModal = ({
                             batch_id: batch.id,
                             account_id: batch.account_id,
                             pipeline_stage_id: displayPipelineStage?.id ?? null,
-                            warehouse_id: wh.type === "fbo" ? wh.id : null,
-                            warehouse_name: wh.name,
-                            destination_type: wh.type,
-                            destination_wms_warehouse_id:
-                              wh.type === "fbs" ? wh.id : null,
+                            ...supplyDestinationPayload(wh),
                             trip_id: null,
                             trip_line_id: null,
                             created_by: userId || null,
@@ -12800,14 +12828,6 @@ const BatchDetailModal = ({
                         candidate.id === supplyDestinationEdit.supplyId,
                     );
                     if (!editedSupply) return null;
-                    const filteredWarehouses =
-                      editedSupplyDestinationWarehouses.filter((warehouse) =>
-                        warehouse.name
-                          .toLowerCase()
-                          .includes(
-                            supplyDestinationEdit.search.trim().toLowerCase(),
-                          ),
-                      );
                     const closeEditor = () => {
                       if (isSavingSupplyDestination) return;
                       setSupplyDestinationEdit(null);
@@ -12889,148 +12909,56 @@ const BatchDetailModal = ({
                           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
                             Склад назначения
                           </p>
-                          <div className="relative">
-                            {supplyDestinationEdit.dropdownOpen ? (
-                              <div className="flex items-center gap-2 rounded-xl border border-blue-400 bg-white px-3 py-2.5 ring-2 ring-blue-100">
-                                <svg
-                                  className="h-4 w-4 flex-shrink-0 text-slate-400"
-                                  viewBox="0 0 20 20"
-                                  fill="currentColor"
-                                >
-                                  <path
-                                    fillRule="evenodd"
-                                    d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z"
-                                    clipRule="evenodd"
-                                  />
-                                </svg>
-                                <input
-                                  autoFocus
-                                  type="text"
-                                  value={supplyDestinationEdit.search}
-                                  onChange={(event) =>
-                                    setSupplyDestinationEdit((current) =>
-                                      current
-                                        ? {
-                                            ...current,
-                                            search: event.target.value,
-                                          }
-                                        : current,
-                                    )
-                                  }
-                                  placeholder="Поиск склада…"
-                                  className="min-w-0 flex-1 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setSupplyDestinationEdit((current) =>
-                                      current
-                                        ? {
-                                            ...current,
-                                            search: "",
-                                            dropdownOpen: false,
-                                          }
-                                        : current,
-                                    )
-                                  }
-                                  className="text-slate-400 hover:text-slate-600"
-                                  aria-label="Закрыть список"
-                                >
-                                  <svg
-                                    className="h-4 w-4"
-                                    viewBox="0 0 20 20"
-                                    fill="currentColor"
-                                  >
-                                    <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
-                                  </svg>
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isSavingSupplyDestination}
-                                onClick={() =>
-                                  setSupplyDestinationEdit((current) =>
-                                    current
-                                      ? {
-                                          ...current,
-                                          search: "",
-                                          dropdownOpen: true,
-                                        }
-                                      : current,
-                                  )
-                                }
-                                className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm transition-colors hover:border-slate-300 disabled:bg-slate-50"
-                              >
-                                <span
-                                  className={
-                                    selectedEditedSupplyDestination
-                                      ? "truncate text-slate-700"
-                                      : "text-slate-400"
-                                  }
-                                >
-                                  {selectedEditedSupplyDestination?.name ??
-                                    (supplyDestinationEdit.type === "fbo"
-                                      ? "— склад WB (FBO) —"
-                                      : "— свой склад —")}
-                                </span>
-                                <svg
-                                  className="ml-2 h-4 w-4 flex-shrink-0 text-slate-400"
-                                  viewBox="0 0 20 20"
-                                  fill="currentColor"
-                                >
-                                  <path
-                                    fillRule="evenodd"
-                                    d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
-                                    clipRule="evenodd"
-                                  />
-                                </svg>
-                              </button>
-                            )}
-
-                            {supplyDestinationEdit.dropdownOpen && (
-                              <div className="absolute left-0 top-full z-10 mt-1.5 w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-200/60">
-                                <div className="max-h-56 overflow-y-auto py-1">
-                                  {filteredWarehouses.length === 0 ? (
-                                    <p className="px-4 py-3 text-sm text-slate-400">
-                                      {supplyDestinationEdit.type === "fbs" &&
-                                      supplyDestinationEdit.search.trim() === ""
-                                        ? "Нет своих складов"
-                                        : "Ничего не найдено"}
-                                    </p>
-                                  ) : (
-                                    filteredWarehouses.map((warehouse) => (
-                                      <button
-                                        key={warehouse.id}
-                                        type="button"
-                                        onClick={() => {
-                                          setSupplyDestinationEdit((current) =>
-                                            current
-                                              ? {
-                                                  ...current,
-                                                  warehouseId: warehouse.id,
-                                                  search: "",
-                                                  dropdownOpen: false,
-                                                }
-                                              : current,
-                                          );
-                                          setSupplyDestinationEditError(null);
-                                        }}
-                                        className={`w-full px-4 py-2.5 text-left text-sm transition-colors hover:bg-blue-50 hover:text-blue-700 ${
-                                          supplyDestinationEdit.warehouseId ===
-                                          warehouse.id
-                                            ? "bg-blue-50 font-medium text-blue-700"
-                                            : "text-slate-700"
-                                        }`}
-                                      >
-                                        {warehouse.name}
-                                      </button>
-                                    ))
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
+                          <SupplyDestinationMenu
+                            type={supplyDestinationEdit.type}
+                            warehouses={editedSupplyDestinationWarehouses}
+                            selectedId={supplyDestinationEdit.warehouseId}
+                            search={supplyDestinationEdit.search}
+                            open={supplyDestinationEdit.dropdownOpen}
+                            disabled={isSavingSupplyDestination}
+                            onOpen={() =>
+                              setSupplyDestinationEdit((current) =>
+                                current
+                                  ? {
+                                      ...current,
+                                      search: "",
+                                      dropdownOpen: true,
+                                    }
+                                  : current,
+                              )
+                            }
+                            onSearch={(value) =>
+                              setSupplyDestinationEdit((current) =>
+                                current
+                                  ? { ...current, search: value }
+                                  : current,
+                              )
+                            }
+                            onClose={() =>
+                              setSupplyDestinationEdit((current) =>
+                                current
+                                  ? {
+                                      ...current,
+                                      search: "",
+                                      dropdownOpen: false,
+                                    }
+                                  : current,
+                              )
+                            }
+                            onSelect={(warehouse) => {
+                              setSupplyDestinationEdit((current) =>
+                                current
+                                  ? {
+                                      ...current,
+                                      warehouseId: warehouse.id,
+                                      search: "",
+                                      dropdownOpen: false,
+                                    }
+                                  : current,
+                              );
+                              setSupplyDestinationEditError(null);
+                            }}
+                          />
 
                           {supplyDestinationEditError && (
                             <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-600">

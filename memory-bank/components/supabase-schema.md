@@ -1,5 +1,10 @@
 # Supabase Schema
 
+## Unassigned destination warehouse and batch own warehouse (applied to production 22.12.2026)
+
+- Patch `supabase/patch_unassigned_destination_warehouse.sql`. One shared `warehouses` row: `account_id` is null, `is_system` is false, name is «Без склада назначения». The name is written from UTF-8 hex. The first insert stored question marks; production was corrected the same day. The row is not a WB warehouse.
+- Patch `supabase/patch_batch_own_warehouse_without_fbs.sql`. `validate_fulfillment_supply_destination` still requires an `fbs` supply to point at a `wms_warehouses` row of the stage executor. It no longer requires `fbs_enabled=true`. FBS order screens keep their own `fbs_enabled` filter. Business rules: `memory-bank/systemPatterns.md`.
+
 ## Transgran short id, copy and TN VED (applied to production 21.12.2026)
 
 - Patch `supabase/patch_transgran_short_id.sql`. `transgran_shipments.short_id` is an integer unique per account. Existing rows were numbered by `created_at`. `next_account_number(account_id, 'transgran')` issues the next number and does not reuse a deleted one. The counter check allows `store`, `batch`, `group` and `transgran`.
@@ -142,10 +147,10 @@
 
 - Patch: `supabase/patch_fulfillment_supply_destination_types.sql`.
 - `fulfillment_supplies.destination_type` is required and accepts exactly `fbo` or `fbs`. Existing and legacy rows receive `fbo` without changing their warehouse link or historical name.
-- FBO destination uses `fulfillment_supplies.warehouse_id`, which references the WB destination directory `warehouses`; the creation UI exposes only rows with `is_system=true`.
-- FBS destination uses `fulfillment_supplies.destination_wms_warehouse_id`, which references the physical ELESTET directory `wms_warehouses`; the creation UI exposes only warehouses of the current stage executor with `fbs_enabled=true`.
+- FBO destination uses `fulfillment_supplies.warehouse_id`, which references the destination directory `warehouses`. From 22.12.2026 the creation UI exposes rows with `is_system=true` and the shared row «Без склада назначения». The 12.09.2026 rule that the UI exposes only `is_system=true` is cancelled for that one row.
+- The screen label «Свой склад» still stores `destination_type='fbs'` and `fulfillment_supplies.destination_wms_warehouse_id`, which references `wms_warehouses`. From 22.12.2026 the creation UI exposes every warehouse of the current stage executor. The 12.09.2026 rule that the UI exposes only `fbs_enabled=true` is cancelled for a batch supply.
 - `fulfillment_supplies.warehouse_name` remains the historical name snapshot for both models. Business logic must use the model-specific UUID when exact identity matters; equal names do not make two warehouses identical.
-- Database checks reject an FBS row without `destination_wms_warehouse_id`, an FBS row that also has `warehouse_id`, and an FBO row with `destination_wms_warehouse_id`. `validate_fulfillment_supply_destination` additionally verifies that a newly linked FBS warehouse is enabled and belongs to the owner/partner actually executing the pipeline stage.
+- Database checks reject an FBS row without `destination_wms_warehouse_id`, an FBS row that also has `warehouse_id`, and an FBO row with `destination_wms_warehouse_id`. From 22.12.2026 `validate_fulfillment_supply_destination` verifies that a newly linked own warehouse belongs to the owner/partner actually executing the pipeline stage. The earlier requirement that the warehouse is FBS-enabled is cancelled.
 - A WMS warehouse referenced by an FBS supply cannot be deleted: the FK uses `ON DELETE RESTRICT`. Renaming it is safe because the UUID remains exact and `warehouse_name` preserves the name that was shown when the supply was created.
 - Production verification after migration: 143 existing rows classified as FBO, 0 FBS rows before first user-created FBS supply, 0 invalid destination types and 0 invalid FBS reference combinations.
 
