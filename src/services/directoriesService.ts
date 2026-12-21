@@ -77,6 +77,14 @@ export const updateCarrierFull = async (accountId: string, carrierId: string, da
   return row as Carrier
 }
 
+export const UNASSIGNED_DESTINATION_WAREHOUSE_NAME = 'Без склада назначения'
+
+export const isUnassignedDestinationWarehouse = (warehouse: Pick<Warehouse, 'name' | 'account_id' | 'is_system'>) =>
+  warehouse.account_id == null && !warehouse.is_system && warehouse.name === UNASSIGNED_DESTINATION_WAREHOUSE_NAME
+
+export const isFboDestinationWarehouse = (warehouse: Pick<Warehouse, 'name' | 'account_id' | 'is_system'>) =>
+  warehouse.is_system || isUnassignedDestinationWarehouse(warehouse)
+
 export const fetchWarehouses = async (accountId: string): Promise<Warehouse[]> => {
   if (!supabase) throw new Error('Supabase is not configured')
   const { data, error } = await supabase

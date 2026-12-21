@@ -53,7 +53,7 @@ const CONSUMABLE_KIND_LABELS: Record<string, string> = {
 
 interface DirectoryPanelProps {
   title: string
-  items: Array<{ id: string; name: string; is_system?: boolean }>
+  items: Array<{ id: string; name: string; is_system?: boolean; account_id?: string | null }>
   onAdd: (name: string) => Promise<unknown>
   onDelete: (id: string) => Promise<void>
   onUpdate: (id: string, name: string) => Promise<void>
@@ -465,7 +465,7 @@ const WarehousesPanel = ({
                     </div>
                     {canManage && (
                       <div className="flex items-center">
-                        {!item.is_system && (
+                        {!item.is_system && item.account_id != null && (
                           <button type="button" onClick={() => startEdit(item)} aria-label={`Редактировать ${item.name}`}
                             className="flex h-7 w-7 items-center justify-center rounded-xl text-slate-300 transition hover:bg-blue-50 hover:text-blue-500">
                             <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.9">
@@ -473,7 +473,7 @@ const WarehousesPanel = ({
                             </svg>
                           </button>
                         )}
-                        {item.is_system ? (
+                        {item.is_system || item.account_id == null ? (
                           <span className="w-7" />
                         ) : (
                           <button type="button" onClick={() => setDeleteTarget(item)} aria-label={`Удалить ${item.name}`}

@@ -150,6 +150,7 @@ import {
   fetchConsumables,
   fetchConsumableCatalog,
   fetchCarriers,
+  isFboDestinationWarehouse,
 } from "../services/directoriesService";
 import { Card } from "../components/ui/Card";
 import { ChromeTabs } from "../components/ui/ChromeTabs";
@@ -2336,7 +2337,7 @@ const BatchDetailModal = ({
   const fboSupplyDestinationWarehouses = useMemo(
     () =>
       warehouses
-        .filter((warehouse) => warehouse.is_system)
+        .filter((warehouse) => isFboDestinationWarehouse(warehouse))
         .map((warehouse) => ({
           id: warehouse.id,
           name: warehouse.name,
@@ -2980,6 +2981,9 @@ const BatchDetailModal = ({
 
   useEffect(() => {
     if (accountShortId == null || batch.short_id == null) return;
+    const route = parseFulfillmentPath(location.pathname);
+    // Закрытие уводит на список. Пока адрес уже не эта партия, не возвращаем её обратно.
+    if (route.accountShortId !== accountShortId || route.batchShortId !== batch.short_id) return;
     const stage = (["reception", "otk", "packaging", "marking", "packing", "logistics"] as FulfillmentStageKey[]).includes(viewStage as FulfillmentStageKey)
       ? (viewStage as FulfillmentStageKey)
       : null;
@@ -21341,6 +21345,8 @@ export const FulfillmentPage = ({
   const [isArchiveLoading, setIsArchiveLoading] = useState(false);
   const [isRestoring, setIsRestoring] = useState<string | null>(null);
   const [detailFromArchive, setDetailFromArchive] = useState(false);
+  const batchOpenSeq = useRef(0);
+  const batchClosePending = useRef(false);
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(
     new Set(),
   );
@@ -21476,22 +21482,26 @@ export const FulfillmentPage = ({
   }, [load]);
 
   const handleOpenDetail = async (batchId: string) => {
+    batchClosePending.current = false;
+    const seq = ++batchOpenSeq.current;
     setIsOpeningDetail(batchId);
     try {
       const data = await fetchBatchWithItems(batchId);
+      if (seq !== batchOpenSeq.current) return;
       setDetailData(data);
       if (accountShortId != null && data.short_id != null) {
-        const current = parseFulfillmentPath(location.pathname);
+        const currentPath = window.location.pathname;
+        const current = parseFulfillmentPath(currentPath);
         const next =
           current.batchShortId === data.short_id
-            ? location.pathname
+            ? currentPath
             : fulfillmentBatchHref(accountShortId, data.short_id);
-        if (location.pathname !== next) navigate(next);
+        if (currentPath !== next) navigate(next);
       }
     } catch {
       /* silent */
     } finally {
-      setIsOpeningDetail(null);
+      if (seq === batchOpenSeq.current) setIsOpeningDetail(null);
     }
   };
 
@@ -21499,12 +21509,14 @@ export const FulfillmentPage = ({
   useEffect(() => {
     if (isLoading) return;
     if (!fulfillmentRoute.batchShortId) {
+      batchClosePending.current = false;
       if (detailData) {
         setDetailData(null);
         setDetailFromArchive(false);
       }
       return;
     }
+    if (batchClosePending.current) return;
     if (detailData?.short_id === fulfillmentRoute.batchShortId) return;
     const target = batches.find((b) => b.short_id === fulfillmentRoute.batchShortId);
     if (target) void handleOpenDetail(target.id);
@@ -21813,7 +21825,13 @@ export const FulfillmentPage = ({
         ...prev,
       ]);
       setDeleteTarget(null);
-      if (detailData?.id === batch.id) setDetailData(null);
+      if (detailData?.id === batch.id) {
+        batchOpenSeq.current += 1;
+        batchClosePending.current = true;
+        setDetailData(null);
+        setDetailFromArchive(false);
+        navigate(fulfillmentHref("batches"));
+      }
     } finally {
       setIsDeleting(false);
     }
@@ -22525,6 +22543,8 @@ export const FulfillmentPage = ({
                 userName={userName}
                 isPartnerBatch={detailData.account_id !== accountId}
                 onClose={() => {
+                  batchOpenSeq.current += 1;
+                  batchClosePending.current = true;
                   setDetailData(null);
                   setDetailFromArchive(false);
                   navigate(fulfillmentHref("batches"));
@@ -25146,7 +25166,7 @@ export const FulfillmentPage = ({
           pipelineStageId={workshopSession.pipelineStageId}
           mode={workshopSession.mode}
           warehouses={warehouses
-            .filter((warehouse) => warehouse.is_system)
+            .filter((warehouse) => isFboDestinationWarehouse(warehouse))
             .map((warehouse) => ({ id: warehouse.id, name: warehouse.name }))}
           enabled
           onClose={() => {
