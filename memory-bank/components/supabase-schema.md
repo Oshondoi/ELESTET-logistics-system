@@ -1,5 +1,12 @@
 # Supabase Schema
 
+## Transgran short id, copy and TN VED (applied to production 21.12.2026)
+
+- Patch `supabase/patch_transgran_short_id.sql`. `transgran_shipments.short_id` is an integer unique per account. Existing rows were numbered by `created_at`. `next_account_number(account_id, 'transgran')` issues the next number and does not reuse a deleted one. The counter check allows `store`, `batch`, `group` and `transgran`.
+- Patch `supabase/patch_transgran_copy_shipment.sql`. `copy_transgran_shipment(uuid)` is security definer. It copies a `rejected` or `cancelled` shipment into a new draft with the same KIZs, document number, dates, recipient, group and WB supply id. Copied items stay unchecked. It does not call Teksher. Archived shipments are refused.
+- `teksher-auth` version 75 sends transgran `products` built from uploaded GTINs and writes CSV with CRLF. The `origin/main` source of that function still sends `products` from saved `products_payload`. `tnved-sync` version 14 dedupes TN VED codes inside one upsert batch.
+- `supabase/patch_operation_process_description.sql` adds `teksher_operations.process_description` and updates `list_teksher_operations_page`. The file is not in git yet. Whether it was applied was not rechecked in this write. Business rules: `memory-bank/components/kiz.md`.
+
 ## Trip numbers and transgran delete (applied to production 21.12.2026)
 
 - Patch `supabase/patch_trip_number_on_create.sql`. `next_trip_number(account_id)` issues the next free trip number under an advisory lock. Sequence is `A1`…`A9999`, then `B1`. `create_trip` writes that number immediately. `update_trip_status` no longer assigns `trip_number`. Existing trips without a number were numbered by original `created_at`, then `id`. `draft_number` is dropped. `trips.trip_number` is `NOT NULL` and unique per account.

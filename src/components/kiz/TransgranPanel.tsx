@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
 import type { Store } from '../../types'
@@ -7,7 +8,9 @@ import { printGtinsOnPage } from '../../services/kizCacheService'
 import { normalizeKizCode } from '../../lib/kizCode'
 import { Modal } from '../ui/Modal'
 import { PhotoThumb } from '../ui/PhotoThumb'
-import { TEKSHER_TYPE_FILTERS, teksherTypeLabel } from '../../lib/teksherLabels'
+import { InfoMark } from '../ui/InfoMark'
+import { TEKSHER_TYPE_FILTERS, teksherStatusLabel, teksherTypeLabel } from '../../lib/teksherLabels'
+import { parseStickersPath, parseTransgranDocumentKey, stickersHref, transgranShortKey } from '../../lib/stickersRoute'
 
 function bishkekToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bishkek', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -31,6 +34,7 @@ type ShipmentStatus = 'draft' | 'checking' | 'ready' | 'submitting' | 'waiting' 
 
 interface Shipment {
   id: string
+  short_id: number | null
   account_id: string
   store_id: string
   scheme: 'fbo' | 'fbs'
@@ -101,13 +105,6 @@ interface Item {
   previous_shipments?: Array<Record<string, unknown>>
 }
 
-interface Group {
-  id?: number
-  code?: string
-  alias?: string
-  name?: string
-}
-
 interface FboSource {
   id: string
   batch_id: string
@@ -168,17 +165,48 @@ function matchesDetails(query: string, details: Array<unknown>) {
   return details.some((value) => String(value ?? '').toLowerCase().includes(query))
 }
 
-function documentStatus(shipment: Pick<Shipment, 'teksher_operation_id'>) {
-  return shipment.teksher_operation_id
-    ? { label: 'ушёл в Текшер', cls: 'bg-emerald-50 text-emerald-700' }
-    : { label: 'Черновик', cls: 'bg-slate-100 text-slate-700' }
+function documentStatus(shipment: Pick<Shipment, 'teksher_operation_id' | 'teksher_status'>) {
+  if (!shipment.teksher_operation_id) return { label: 'Черновик', cls: 'bg-slate-100 text-slate-700' }
+  const raw = String(shipment.teksher_status ?? '').toUpperCase()
+  if (!raw) return { label: 'ушёл в Текшер', cls: 'bg-emerald-50 text-emerald-700' }
+  if (raw === 'REJECTED' || raw === 'DECLINED' || raw === 'FAILED') return { label: teksherStatusLabel(raw), cls: 'bg-red-50 text-red-700' }
+  if (raw === 'CANCELED' || raw === 'CANCELLED') return { label: teksherStatusLabel(raw), cls: 'bg-slate-100 text-slate-600' }
+  if (raw === 'ACCEPTED' || raw === 'COMPLETED') return { label: teksherStatusLabel(raw), cls: 'bg-emerald-50 text-emerald-700' }
+  return { label: teksherStatusLabel(raw), cls: 'bg-amber-50 text-amber-700' }
 }
 
-function shipmentTitle(shipment: Pick<Shipment, 'scheme' | 'source_kind' | 'document_number' | 'wb_supply_id' | 'part_number'>) {
+function TeksherErrorMark({ text, plaque = false }: { text: string; plaque?: boolean }) {
+  return (
+    <InfoMark
+      active
+      markClassName="inline-flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-full border border-red-200 bg-red-50 text-[10px] font-semibold leading-none text-red-700"
+      tipClassName="pointer-events-none fixed rounded-lg border border-red-100 bg-white p-2 text-left text-[11px] leading-4 text-red-700 shadow-md"
+      before={plaque ? <span className="text-[10px] font-medium text-red-700">ошибка</span> : null}
+    >
+      {text}
+    </InfoMark>
+  )
+}
+
+function shipmentTitle(shipment: Pick<Shipment, 'short_id' | 'scheme' | 'source_kind' | 'document_number' | 'wb_supply_id' | 'part_number'>) {
   const number = shipment.document_number || (shipment.source_kind === 'operation' ? '' : shipment.wb_supply_id) || 'без номера'
   const scheme = shipment.source_kind === 'operation' && !shipment.document_number ? 'Операция' : shipment.scheme.toUpperCase()
-  const part = (shipment.part_number ?? 1) > 1 ? ` · часть ${shipment.part_number}` : ''
-  return `${scheme} · ${number}${part}`
+  const copyNumber = (shipment.part_number ?? 1) - 1
+  const part = copyNumber > 0 ? ` · Копия (${copyNumber})` : ''
+  const prefix = shipment.short_id != null ? `${transgranShortKey(shipment.short_id)} · ` : ''
+  return `${prefix}${scheme} · ${number}${part}`
+}
+
+function shipmentMatchesDocumentKey(shipment: Pick<Shipment, 'id' | 'short_id'>, documentKey: string | null) {
+  if (!documentKey) return false
+  const parsed = parseTransgranDocumentKey(documentKey)
+  if (!parsed) return false
+  if ('shortId' in parsed) return shipment.short_id === parsed.shortId
+  return shipment.id === parsed.uuid
+}
+
+function shipmentDocumentKey(shipment: Pick<Shipment, 'id' | 'short_id'>) {
+  return shipment.short_id != null ? transgranShortKey(shipment.short_id) : shipment.id
 }
 
 function linkFace(faces: Record<string, string | null>, gtin: string): string | null | undefined {
@@ -520,12 +548,17 @@ function DiagnosticModal({ shipment, items, loading, onClose }: { shipment: Ship
   )
 }
 
-export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: { store: Store; connected: boolean; reloadToken?: number; onNotify?: (type: 'ok' | 'err', text: string) => void }) {
+export function TransgranPanel({ store, connected, reloadToken = 0, onNotify, onStoreChange }: { store: Store; connected: boolean; reloadToken?: number; onNotify?: (type: 'ok' | 'err', text: string) => void; onStoreChange?: (storeId: string) => void }) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const documentId = parseStickersPath(location.pathname).documentId
+  const loadedStoreId = useRef<string | null>(null)
+  const shipmentsRef = useRef<Shipment[]>([])
+  const loadSeq = useRef(0)
   const [shipments, setShipments] = useState<Shipment[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [fboSources, setFboSources] = useState<FboSource[]>([])
   const [fbsSources, setFbsSources] = useState<FbsSource[]>([])
-  const [groups, setGroups] = useState<Group[]>([])
   const [sourceType, setSourceType] = useState<TransgranSource>(() => storedTransgranSource(store.id))
   const [sourceId, setSourceId] = useState('')
   const [printOperations, setPrintOperations] = useState<PrintOperation[]>([])
@@ -540,10 +573,12 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const [batchDocumentDate, setBatchDocumentDate] = useState('')
   const [batchShipmentDate, setBatchShipmentDate] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [missingDocument, setMissingDocument] = useState(false)
   const [items, setItems] = useState<Item[]>([])
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([])
   const [form, setForm] = useState<Partial<Shipment>>({})
   const [loading, setLoading] = useState(false)
+  const [documentsReady, setDocumentsReady] = useState(false)
   const [checking, setChecking] = useState(false)
   const [modal, setModal] = useState(false)
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
@@ -570,58 +605,85 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     const { data: shipmentRows, error: shipmentError } = await (supabase as any).from('transgran_shipments').select('*').eq('store_id', store.id).order('created_at', { ascending: false })
     if (shipmentError) throw shipmentError
     const loaded = (shipmentRows ?? []) as unknown as Shipment[]
-    setShipments(loaded)
-    const ids = loaded.map((shipment) => shipment.id)
-    if (ids.length > 0) {
-      const nextCounts: Record<string, number> = {}
-      const grouped: Record<string, Array<Pick<Item, 'validation_level' | 'issues'>>> = {}
-      for (let from = 0; from < 200000; from += 1000) {
-        const { data: itemRows, error: itemError } = await (supabase as any).from('transgran_items').select('shipment_id,validation_level,issues').in('shipment_id', ids).range(from, from + 999)
-        if (itemError) throw itemError
-        for (const row of itemRows ?? []) {
-          const shipmentId = String(row.shipment_id)
-          nextCounts[shipmentId] = (nextCounts[shipmentId] ?? 0) + 1
-          const list = grouped[shipmentId] ?? []
-          list.push({ validation_level: row.validation_level, issues: Array.isArray(row.issues) ? row.issues : [] })
-          grouped[shipmentId] = list
-        }
-        if (!itemRows || itemRows.length < 1000) break
+    shipmentsRef.current = loaded
+    const operationIds = [...new Set(loaded.map((shipment) => String(shipment.teksher_operation_id ?? '')).filter(Boolean))]
+    if (operationIds.length > 0) {
+      const { data: operationRows } = await (supabase as any).from('teksher_operations').select('operation_id,status,process_description').eq('store_id', store.id).in('operation_id', operationIds)
+      const operations = new Map(((operationRows ?? []) as Array<{ operation_id: string; status: string | null; process_description: string | null }>).map((row) => [String(row.operation_id), row]))
+      for (const shipment of loaded) {
+        const operation = operations.get(String(shipment.teksher_operation_id ?? ''))
+        if (!operation) continue
+        if (operation.status) shipment.teksher_status = operation.status
+        if (!shipment.teksher_process_description && operation.process_description) shipment.teksher_process_description = operation.process_description
       }
-      const nextChecks: Record<string, DocumentCheck> = {}
-      for (const shipmentId of ids) nextChecks[shipmentId] = documentCheckLevel(grouped[shipmentId] ?? [])
-      setCounts(nextCounts)
-      setShipmentChecks(nextChecks)
-    } else {
-      setCounts({})
-      setShipmentChecks({})
     }
+    setShipments(loaded)
     return loaded
   }, [store.id])
 
-  const load = useCallback(async () => {
+  const refreshChecks = useCallback(async (loaded: Shipment[], seq: number) => {
     if (!supabase) return
-    setLoading(true)
-    try {
-      const loaded = await refreshDocuments()
-      if (loaded.length > 0 && !selectedId) setSelectedId(loaded[0].id)
+    const ids = loaded.map((shipment) => shipment.id)
+    if (ids.length === 0) {
+      if (seq === loadSeq.current) {
+        setCounts({})
+        setShipmentChecks({})
+      }
+      return
+    }
+    const nextCounts: Record<string, number> = {}
+    const grouped: Record<string, Array<Pick<Item, 'validation_level' | 'issues'>>> = {}
+    for (let from = 0; from < 200000; from += 1000) {
+      const { data: itemRows, error: itemError } = await (supabase as any).from('transgran_items').select('shipment_id,validation_level,issues').in('shipment_id', ids).range(from, from + 999)
+      if (itemError) throw itemError
+      for (const row of itemRows ?? []) {
+        const shipmentId = String(row.shipment_id)
+        nextCounts[shipmentId] = (nextCounts[shipmentId] ?? 0) + 1
+        const list = grouped[shipmentId] ?? []
+        list.push({ validation_level: row.validation_level, issues: Array.isArray(row.issues) ? row.issues : [] })
+        grouped[shipmentId] = list
+      }
+      if (!itemRows || itemRows.length < 1000) break
+    }
+    if (seq !== loadSeq.current) return
+    const nextChecks: Record<string, DocumentCheck> = {}
+    for (const shipmentId of ids) nextChecks[shipmentId] = documentCheckLevel(grouped[shipmentId] ?? [])
+    setCounts(nextCounts)
+    setShipmentChecks(nextChecks)
+  }, [])
 
+  const openDocument = useCallback((id: string | null, history: 'push' | 'replace' = 'push') => {
+    setMissingDocument(false)
+    setSelectedId(id)
+    const shipment = id ? shipmentsRef.current.find((row) => row.id === id) : null
+    const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: shipment ? shipmentDocumentKey(shipment) : id })
+    if (location.pathname !== next) navigate(next, { replace: history === 'replace' })
+  }, [location.pathname, navigate])
+
+  const loadPicker = useCallback(async (loaded: Shipment[], seq: number) => {
+    if (!supabase) return
+    try {
       const { data: batches, error: batchError } = await (supabase as any).from('fulfillment_batches').select('id,name,short_id').eq('store_id', store.id).is('deleted_at', null)
       if (batchError) throw batchError
+      if (seq !== loadSeq.current) return
       const batchRows = (batches ?? []) as Array<{ id: string; name: string; short_id: number | null }>
       const batchMap = new Map(batchRows.map((batch) => [batch.id, batch]))
       let fboIds: string[] = []
       if (batchRows.length > 0) {
         const { data: supplies, error: supplyError } = await (supabase as any).from('fulfillment_supplies').select('id,batch_id,supply_number,warehouse_name,wb_supply_id').in('batch_id', batchRows.map((batch) => batch.id)).eq('destination_type', 'fbo').order('created_at', { ascending: false })
         if (supplyError) throw supplyError
+        if (seq !== loadSeq.current) return
         const fboRows = (supplies ?? []).map((row: Record<string, any>) => ({ ...row, wb_supply_id: row.wb_supply_id ?? null, batch_name: batchMap.get(row.batch_id)?.name ?? '', batch_short_id: batchMap.get(row.batch_id)?.short_id ?? null })) as FboSource[]
         fboIds = fboRows.map((row) => row.id)
         setFboSources(fboRows)
       } else setFboSources([])
       const { data: fbs, error: fbsError } = await (supabase as any).from('fbs_supplies').select('wb_supply_id,name,done,wb_created_at,raw_data').eq('store_id', store.id).order('wb_created_at', { ascending: false }).limit(200)
       if (fbsError) throw fbsError
+      if (seq !== loadSeq.current) return
       const fbsRows = (fbs ?? []).map((row: Record<string, any>) => ({ wb_supply_id: row.wb_supply_id, name: row.name, done: row.done, wb_created_at: row.wb_created_at, destination_name: String(object(row.raw_data).destinationOfficeName ?? object(row.raw_data).destinationName ?? '') || null })) as FbsSource[]
       setFbsSources(fbsRows)
       const operations = await (supabase as any).rpc('list_transgran_print_operations', { p_store_id: store.id })
+      if (seq !== loadSeq.current) return
       let operationIds: string[] = []
       if (operations.error && /list_transgran_print_operations|schema cache|PGRST202/i.test(`${operations.error.code ?? ''} ${operations.error.message ?? ''}`)) {
         setOperationsReady(false)
@@ -641,22 +703,83 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
         loadFboSupplyGtins(fboIds).catch(() => ({}) as Record<string, string[]>),
         loadFbsSupplyGtins(store.id, fbsRows.map((row) => row.wb_supply_id)).catch(() => ({}) as Record<string, string[]>),
       ])
+      if (seq !== loadSeq.current) return
       setLinkFaces(faces)
       setPrintGtinMap(operationCodes)
       setFboGtinMap(fboCodes)
       setFbsGtinMap(fbsCodes)
-      try { setOperationsWithDocument(await loadOperationsWithDocument(store.id, operationIds, loaded)) }
-      catch { setOperationsWithDocument({}) }
-      if (connected) {
-        try { const result = await invoke(store.id, 'product_groups'); setGroups(array(result.items).map(object) as Group[]) }
-        catch { setGroups([]) }
-      }
-    } catch (reason) { setMessage({ type: 'error', text: invokeError(reason) }) }
-    finally { setLoading(false) }
-  }, [connected, refreshDocuments, selectedId, store.id])
+      try {
+        const marked = await loadOperationsWithDocument(store.id, operationIds, loaded)
+        if (seq === loadSeq.current) setOperationsWithDocument(marked)
+      } catch { if (seq === loadSeq.current) setOperationsWithDocument({}) }
+    } catch (reason) {
+      if (seq === loadSeq.current) setMessage({ type: 'error', text: invokeError(reason) })
+    }
+  }, [store.id])
 
-  useEffect(() => { setSelectedId(null); void load() }, [store.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const load = useCallback(async () => {
+    if (!supabase) return
+    const seq = ++loadSeq.current
+    try {
+      const loaded = await refreshDocuments()
+      if (seq !== loadSeq.current) return
+      loadedStoreId.current = store.id
+      setDocumentsReady(true)
+      if (documentId) {
+        const found = loaded.find((shipment) => shipmentMatchesDocumentKey(shipment, documentId))
+        setSelectedId(found?.id ?? null)
+        setMissingDocument(!found)
+        if (found) {
+          const canonical = shipmentDocumentKey(found)
+          const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: canonical })
+          if (location.pathname !== next) navigate(next, { replace: true })
+        }
+      } else {
+        setSelectedId(null)
+        setMissingDocument(false)
+      }
+      void refreshChecks(loaded, seq).catch((reason) => { if (seq === loadSeq.current) setMessage({ type: 'error', text: invokeError(reason) }) })
+      void loadPicker(loaded, seq)
+    } catch (reason) {
+      if (seq !== loadSeq.current) return
+      setDocumentsReady(true)
+      setMessage({ type: 'error', text: invokeError(reason) })
+    }
+  }, [documentId, loadPicker, location.pathname, navigate, refreshChecks, refreshDocuments, store.id])
+
+  useEffect(() => { void load() }, [store.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (reloadToken > 0) void load() }, [reloadToken]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!documentId || !supabase) return
+    let cancelled = false
+    void (async () => {
+      const parsed = parseTransgranDocumentKey(documentId)
+      if (!parsed) return
+      const query = (supabase as any).from('transgran_shipments').select('store_id')
+      const { data } = 'shortId' in parsed
+        ? await query.eq('account_id', store.account_id).eq('short_id', parsed.shortId).maybeSingle()
+        : await query.eq('id', parsed.uuid).maybeSingle()
+      if (cancelled || !data?.store_id || String(data.store_id) === store.id) return
+      onStoreChange?.(String(data.store_id))
+    })()
+    return () => { cancelled = true }
+  }, [documentId, onStoreChange, store.account_id, store.id])
+  useEffect(() => {
+    if (loadedStoreId.current !== store.id) return
+    if (!documentId) {
+      setSelectedId(null)
+      setMissingDocument(false)
+      return
+    }
+    const found = shipments.find((shipment) => shipmentMatchesDocumentKey(shipment, documentId))
+    setSelectedId(found?.id ?? null)
+    setMissingDocument(!found)
+    if (found) {
+      const canonical = shipmentDocumentKey(found)
+      const next = stickersHref({ main: 'kiz', kizTab: 'transgran', documentId: canonical })
+      if (location.pathname !== next) navigate(next, { replace: true })
+    }
+  }, [documentId, location.pathname, navigate, shipments, store.id])
 
   const loadDetails = useCallback(async (shipmentId: string) => {
     if (!supabase) return
@@ -688,16 +811,12 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     finally { setLoading(false) }
   }
 
-  const groupFields = () => {
-    const alias = String(form.product_group_alias ?? '').trim()
-    const known = groups.find((entry) => String(entry.alias ?? '') === alias)
-    return {
-      product_group_id: known?.id ?? null,
-      product_group_code: known?.code ?? null,
-      product_group_alias: alias,
-      product_group_name: known?.name ?? (alias ? form.product_group_name ?? null : null),
-    }
-  }
+  const groupFields = () => ({
+    product_group_id: form.product_group_id ?? null,
+    product_group_code: form.product_group_code ?? null,
+    product_group_alias: String(form.product_group_alias ?? '').trim(),
+    product_group_name: form.product_group_name ?? null,
+  })
 
   const createShipment = () => run(async () => {
     if (!supabase) throw new Error('Supabase не инициализирован')
@@ -747,7 +866,8 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
       setSourceId('')
     }
     if (ids.length === 0) throw new Error(text || 'Документ не создан')
-    setSelectedId(ids[0])
+    await refreshDocuments()
+    openDocument(ids[0])
     setReviewIds(ids)
     onNotify?.('ok', `${text || 'Черновик сохранён.'} В Teksher ничего не отправлено. Проверьте поля и подтвердите этот документ.`)
   })
@@ -832,8 +952,33 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
         if (error) throw error
         setReviewIds((current) => current.filter((id) => id !== shipmentId))
         const loaded = await refreshDocuments()
-        setSelectedId(loaded[0]?.id ?? null)
+        void refreshChecks(loaded, loadSeq.current).catch((reason) => setMessage({ type: 'error', text: invokeError(reason) }))
+        openDocument(null, 'replace')
         onNotify?.('ok', 'Документ удалён')
+      } catch (reason) {
+        setMessage({ type: 'error', text: invokeError(reason) })
+      } finally {
+        setLoading(false)
+      }
+    })()
+  }
+
+  const copyShipment = () => {
+    if (!supabase || !selected) return
+    if (!window.confirm('Создать новый черновик с теми же КИЗами и ID поставки? В Teksher ничего не отправится.')) return
+    const shipmentId = selected.id
+    void (async () => {
+      setLoading(true)
+      setMessage(null)
+      try {
+        const { data, error } = await (supabase as any).rpc('copy_transgran_shipment', { p_shipment_id: shipmentId })
+        if (error) throw new Error(error.message)
+        const copyId = String(data ?? '')
+        if (!copyId) throw new Error('Копия не создана')
+        const loaded = await refreshDocuments()
+        void refreshChecks(loaded, loadSeq.current).catch((reason) => setMessage({ type: 'error', text: invokeError(reason) }))
+        openDocument(copyId)
+        onNotify?.('ok', 'Черновик-копия создан. В Teksher ничего не отправлено.')
       } catch (reason) {
         setMessage({ type: 'error', text: invokeError(reason) })
       } finally {
@@ -959,7 +1104,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const leaveReview = () => {
     const rest = reviewIds.filter((id) => id !== selected?.id)
     setReviewIds(rest)
-    if (rest[0]) setSelectedId(rest[0])
+    if (rest[0]) openDocument(rest[0])
   }
   const confirmReview = () => run(async () => {
     if (!supabase || !selected) return
@@ -980,7 +1125,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     }
     const rest = reviewIds.filter((id) => id !== selected.id)
     setReviewIds(rest)
-    if (rest[0]) setSelectedId(rest[0])
+    if (rest[0]) openDocument(rest[0])
   }, 'Документ отправлен в Teksher.')
   const productsPayload = form.products_payload ?? []
   const setProductDate = (gtin: string, key: 'productionDate' | 'expirationDate', value: string) => {
@@ -1007,6 +1152,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
           Дата отгрузки
           <input type="date" max={today} value={batchShipmentDate} aria-label="Дата отгрузки" onChange={(event) => { const value = event.target.value; if (value && value > today) return; setBatchShipmentDate(value) }} className="h-[34px] rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal text-slate-800 outline-none focus:border-blue-400" />
         </label>
+        <button type="button" onClick={() => void sync()} disabled={loading || !selected?.teksher_operation_id} title={selected?.teksher_operation_id ? 'Обновить статус выбранного документа' : 'Сначала выберите отправленный документ'} className="elestet-btn">Обновить статус</button>
         <button type="button" onClick={openPicker} className="elestet-btn max-w-[240px] truncate">{pickerButton}</button>
         <button type="button" onClick={() => void createShipment()} disabled={loading || (sourceType === 'operations' ? operationIds.length === 0 : !sourceId)} className="elestet-btn elestet-btn-primary">Создать документ (черновик)</button>
       </div>
@@ -1017,20 +1163,21 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     <div className="grid min-h-[520px] gap-4 lg:grid-cols-[330px_1fr]">
       <div className="space-y-2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3">
         <div className="flex items-center justify-between px-1"><h3 className="text-sm font-semibold text-slate-800">Документы</h3><span className="text-xs text-slate-400">{shipments.length}</span></div>
-        {shipments.map((shipment) => <button key={shipment.id} type="button" onClick={() => setSelectedId(shipment.id)} className={`w-full rounded-xl border p-3 text-left transition ${documentCheckClass(shipmentChecks[shipment.id] ?? 'unchecked', selectedId === shipment.id)}`}>
-          <div className="flex items-center justify-between gap-2"><span className="font-semibold text-slate-800">{shipmentTitle(shipment)}</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${documentStatus(shipment).cls}`}>{documentStatus(shipment).label}</span></div>
+        {shipments.map((shipment) => <button key={shipment.id} type="button" onClick={() => openDocument(shipment.id)} className={`w-full rounded-xl border p-3 text-left transition ${documentCheckClass(shipmentChecks[shipment.id] ?? 'unchecked', selectedId === shipment.id)}`}>
+          <div className="flex items-center justify-between gap-2"><span className="font-semibold text-slate-800">{shipmentTitle(shipment)}</span><span className="flex items-center gap-1"><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${documentStatus(shipment).cls}`}>{documentStatus(shipment).label}</span>{shipment.teksher_process_description && <TeksherErrorMark text={shipment.teksher_process_description} />}</span></div>
           <p className="mt-1 text-xs text-slate-500">{shipment.destination_city || shipment.destination_name || 'Город/склад не указан'}</p>
           <p className="mt-1 text-[11px] text-slate-400">КИЗов: {counts[shipment.id] ?? 0} · создан {displayDate(shipment.created_at)}</p>
         </button>)}
-        {!loading && shipments.length === 0 && <p className="p-5 text-center text-xs text-slate-400">Создайте документ из поставки или из операций</p>}
+        {documentsReady && shipments.length === 0 && <p className="p-5 text-center text-xs text-slate-400">Создайте документ из поставки или из операций</p>}
       </div>
 
       <div className="min-w-0 space-y-4">
+      {missingDocument ? <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="py-24 text-center text-sm text-slate-500">Документ удалён</p></div> : <>
       <div className={`rounded-2xl border p-5 shadow-sm ${selected ? documentCheckClass(documentCheckLevel(items), true) : 'border-slate-200 bg-white'}`}>
         {!selected ? <p className="py-24 text-center text-sm text-slate-400">Выберите документ слева</p> : <>
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-            <div><div className="flex items-center gap-2"><h3 className="text-base font-semibold text-slate-900">{shipmentTitle(selected)}</h3><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${documentStatus(selected).cls}`}>{documentStatus(selected).label}</span></div><p className="mt-1 text-xs text-slate-500">КИЗов: {items.length} · операция Teksher: {selected.teksher_operation_id || 'ещё не создана'}</p></div>
-            <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setModal(true); if (items.some((item) => shownItemLevel(item) === 'unchecked')) void diagnose() }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700">Список КИЗов и ошибки</button>{selected.teksher_operation_id && <button type="button" onClick={() => void sync()} disabled={loading} className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-700">Обновить из Teksher</button>}{!selected.teksher_operation_id && <button type="button" onClick={() => void removeDraft()} disabled={loading} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 disabled:opacity-40">Удалить</button>}</div>
+            <div><div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold text-slate-900">{shipmentTitle(selected)}</h3><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${documentStatus(selected).cls}`}>{documentStatus(selected).label}</span>{selected.teksher_process_description && <TeksherErrorMark text={selected.teksher_process_description} plaque />}</div><p className="mt-1 text-xs text-slate-500">КИЗов: {items.length} · операция Teksher: {selected.teksher_operation_id || 'ещё не создана'}</p></div>
+            <div className="flex flex-wrap gap-2">{['rejected', 'cancelled'].includes(selected.status) && <button type="button" onClick={() => copyShipment()} disabled={loading} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40">Создать копию</button>}<button type="button" onClick={() => { setModal(true); if (items.some((item) => shownItemLevel(item) === 'unchecked')) void diagnose() }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700">Список КИЗов и ошибки</button>{!selected.teksher_operation_id && <button type="button" onClick={() => void removeDraft()} disabled={loading} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 disabled:opacity-40">Удалить</button>}</div>
           </div>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1060,8 +1207,6 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
           {DATE_GROUPS.has(String(form.product_group_alias)) && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-xs font-semibold text-amber-800">Teksher требует даты по каждому GTIN этой группы</p><div className="mt-2 space-y-2">{gtins.map((gtin) => { const row = productsPayload.find((entry) => entry.gtin === gtin); return <div key={gtin} className="grid items-center gap-2 sm:grid-cols-[160px_1fr_1fr]"><span className="font-mono text-xs text-slate-700">{gtin}</span><input type="date" value={row?.productionDate ?? ''} onChange={(event) => setProductDate(gtin, 'productionDate', event.target.value)} className="rounded-lg border border-black px-2 py-1.5 text-xs" /><input type="date" value={row?.expirationDate ?? ''} onChange={(event) => setProductDate(gtin, 'expirationDate', event.target.value)} className="rounded-lg border border-black px-2 py-1.5 text-xs" /></div> })}</div></div>}
 
           {submitError && <p className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700">{submitError}</p>}
-          {selected.teksher_process_description && <p className="mt-4 rounded-xl bg-blue-50 p-3 text-xs text-blue-700">Teksher: {selected.teksher_process_description}</p>}
-
           {sendBlock && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{sendBlock}</p>}
           <div className="mt-5 flex flex-wrap gap-2">
             {!selected.teksher_operation_id && <><button type="button" onClick={() => void save()} disabled={loading} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 disabled:opacity-40">Сохранить</button><button type="button" onClick={() => void diagnose()} disabled={loading || checking} className="rounded-xl border border-blue-200 px-4 py-2 text-sm font-medium text-blue-700 disabled:opacity-40">{checking ? 'Проверяем поштучно…' : 'Проверить все КИЗы'}</button>{form.movement_kind !== 'inside_russia' && <button type="button" onClick={() => void submit()} disabled={loading || Boolean(sendBlock)} title={sendBlock ?? undefined} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Подтвердить отправку</button>}</>}
@@ -1088,6 +1233,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
           <div className="mt-3 flex flex-wrap items-center gap-3"><button type="button" onClick={() => void saveSpot()} disabled={loading} className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Сохранить СПОТ</button><p className="text-[11px] text-violet-700">Все поля перевозчика, кроме прицепа, обязательны в форме WB. Отдельный QR нужен для каждой поставки.</p></div>
         </div>
       )}
+      </>}
       </div>
     </div>
     {modal && selected && <DiagnosticModal shipment={selected} items={items} loading={checking} onClose={() => setModal(false)} />}

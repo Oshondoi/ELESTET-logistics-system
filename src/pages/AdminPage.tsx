@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { adminHref, parseAdminPath } from '../lib/appRoute'
 import { supabase } from '../lib/supabase'
 import { CalendarBillingAdmin } from '../components/admin/CalendarBillingAdmin'
 import { MailQueueAdmin } from '../components/admin/MailQueueAdmin'
@@ -201,13 +203,13 @@ export const AdminPage = ({
 }) => {
   const canEdit = platformRole === 'admin' || platformRole === 'superadmin'
   const isSuperAdmin = platformRole === 'superadmin'
-  const [activeTab, setActiveTab] = useState<AdminTab>(
-    () => (sessionStorage.getItem(ADMIN_TAB_KEY) as AdminTab | null) ?? 'users'
-  )
+  const location = useLocation()
+  const navigate = useNavigate()
+  const activeTab = parseAdminPath(location.pathname)
 
   const handleSetTab = (tab: AdminTab) => {
-    sessionStorage.setItem(ADMIN_TAB_KEY, tab)
-    setActiveTab(tab)
+    const href = adminHref(tab)
+    if (location.pathname !== href) navigate(href)
   }
 
   // ── Users tab state

@@ -1,4 +1,6 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { fbsHref, parseFbsPath } from '../lib/appRoute'
 import jsPDF from 'jspdf'
 import JsBarcode from 'jsbarcode'
 import { supabase } from '../lib/supabase'
@@ -1043,7 +1045,6 @@ interface Props {
 export function FbsOrdersPage({ accountId }: Props) {
   const lsKey = `fbs_store_${accountId}`
   const companyLsKey = `fbs_company_${accountId}`
-  const tabLsKey = `fbs_tab_${accountId}`
   // localStorage хранит только настройки интерфейса. Статусы заказов всегда приходят из WB.
 
   const [workContexts, setWorkContexts] = useState<FbsWorkContext[]>([])
@@ -1065,20 +1066,29 @@ export function FbsOrdersPage({ accountId }: Props) {
   const [wbDirectoryStoreId, setWbDirectoryStoreId] = useState<string | null>(null)
   const [internalWarehouses, setInternalWarehouses] = useState<FbsInternalWarehouse[]>([])
   const [selectedWarehouseFilter, setSelectedWarehouseFilter] = useState(ALL_WAREHOUSES_FILTER)
-  const [pageSection, setPageSection] = useState<'orders' | 'stocks' | 'dispatches'>(() => {
-    const savedSection = localStorage.getItem(`fbs_section_${accountId}`)
-    return savedSection === 'stocks' || savedSection === 'dispatches' ? savedSection : 'orders'
-  })
+  const location = useLocation()
+  const navigate = useNavigate()
+  const fbsRoute = parseFbsPath(location.pathname)
+  const pageSection: 'orders' | 'stocks' | 'dispatches' = fbsRoute.section === 'report' ? 'dispatches' : fbsRoute.section
+  const setPageSection = (section: 'orders' | 'stocks' | 'dispatches') => {
+    const href = fbsHref({
+      top: 'orders',
+      section: section === 'dispatches' ? 'report' : section,
+      orderTab: fbsRoute.orderTab,
+    })
+    if (location.pathname !== href) navigate(href)
+  }
   const [quickSyncLoading, setQuickSyncLoading] = useState(false)
   const [fullSyncLoading, setFullSyncLoading] = useState(false)
   const [fastSyncV2Enabled, setFastSyncV2Enabled] = useState<boolean | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [syncNotice, setSyncNotice] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<TabKey>(() => {
-    const saved = localStorage.getItem(tabLsKey)
-    return (['pending','assembling','delivering','completed','cancelled','archive'].includes(saved ?? '') ? saved : 'pending') as TabKey
-  })
+  const activeTab = fbsRoute.orderTab
+  const setActiveTab = (tab: TabKey) => {
+    const href = fbsHref({ top: 'orders', section: 'orders', orderTab: tab })
+    if (location.pathname !== href) navigate(href)
+  }
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [selectedSupplyIds, setSelectedSupplyIds] = useState<Set<string>>(new Set())
   const [groupCompletedBySupplies, setGroupCompletedBySupplies] = useState(false)
@@ -3268,7 +3278,6 @@ export function FbsOrdersPage({ accountId }: Props) {
             type="button"
             onClick={() => {
               setPageSection(section.key)
-              localStorage.setItem(`fbs_section_${accountId}`, section.key)
               setSelected(new Set())
               setSelectedSupplyIds(new Set())
             }}
@@ -3409,7 +3418,6 @@ export function FbsOrdersPage({ accountId }: Props) {
               onClick={() => {
                 const newTab = key as TabKey
                 setActiveTab(newTab)
-                localStorage.setItem(tabLsKey, newTab)
                 setSelected(new Set())
                 setSelectedSupplyIds(new Set())
               }}

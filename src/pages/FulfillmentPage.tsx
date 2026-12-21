@@ -1,5 +1,11 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  fulfillmentBatchHref,
+  fulfillmentHref,
+  parseFulfillmentPath,
+  type FulfillmentStageKey,
+} from "../lib/appRoute";
 import { createPortal } from "react-dom";
 import { BoxBarcodePrintDialog } from "../components/ui/BoxBarcodePrintDialog";
 import { previewStickerPdf } from "../lib/stickerPdf";
@@ -1410,8 +1416,13 @@ const BatchDetailModal = ({
     useState("");
   const [photoMap, setPhotoMap] = useState<Record<string, string | null>>({});
 
+  const location = useLocation();
+  const navigate = useNavigate();
+  const fulfillmentRoute = parseFulfillmentPath(location.pathname);
   // Приёмка: режим добавления
-  const [receptionTab, setReceptionTab] = useState<ReceptionTab>("declared");
+  const [receptionTab, setReceptionTab] = useState<ReceptionTab>(
+    fulfillmentRoute.receptionTab ?? "declared",
+  );
   const [addMode, setAddMode] = useState<AddMode>("bulk");
 
   // Режим «По баркоду»
@@ -2228,7 +2239,7 @@ const BatchDetailModal = ({
 
   // Текущий просматриваемый этап (может отличаться от batch.current_stage при навигации)
   const [viewStage, setViewStage] = useState<FulfillmentStage>(
-    initialBatch.current_stage,
+    fulfillmentRoute.stage ?? initialBatch.current_stage,
   );
 
   // ── Pipeline stages ──────────────────────────────────────────
@@ -2959,8 +2970,24 @@ const BatchDetailModal = ({
 
   // Синхронизировать viewStage при реальном переходе этапа
   useEffect(() => {
+    const routeStage = parseFulfillmentPath(location.pathname).stage;
+    if (routeStage) {
+      setViewStage(routeStage);
+      return;
+    }
     setViewStage(activeSubStage);
-  }, [activeSubStage]);
+  }, [activeSubStage, location.pathname]);
+
+  useEffect(() => {
+    if (accountShortId == null || batch.short_id == null) return;
+    const stage = (["reception", "otk", "packaging", "marking", "packing", "logistics"] as FulfillmentStageKey[]).includes(viewStage as FulfillmentStageKey)
+      ? (viewStage as FulfillmentStageKey)
+      : null;
+    const next = fulfillmentBatchHref(accountShortId, batch.short_id, stage, receptionTab);
+    if (location.pathname === next) return;
+    const bare = fulfillmentBatchHref(accountShortId, batch.short_id);
+    navigate(next, { replace: location.pathname === bare });
+  }, [accountShortId, batch.short_id, viewStage, receptionTab, location.pathname, navigate]);
   useEffect(() => {
     if (viewStage !== "reception") setReceptionCorrectionMode(false);
   }, [viewStage]);
@@ -21274,14 +21301,13 @@ export const FulfillmentPage = ({
   onBatchUrlConsumed,
 }: FulfillmentPageProps) => {
   const navigate = useNavigate();
-  const [workspaceTab, setWorkspaceTab] = useState<
-    "requests" | "batches" | "workshop"
-  >(() => {
-    const stored = localStorage.getItem(FULFILLMENT_WORKSPACE_TAB_STORAGE_KEY);
-    return stored === "requests" || stored === "batches" || stored === "workshop"
-      ? stored
-      : "batches";
-  });
+  const location = useLocation();
+  const fulfillmentRoute = parseFulfillmentPath(location.pathname);
+  const workspaceTab = fulfillmentRoute.workspace;
+  const setWorkspaceTab = (tab: "requests" | "batches" | "workshop") => {
+    const href = fulfillmentHref(tab);
+    if (location.pathname !== href) navigate(href);
+  };
   const [workshopReloadKey, setWorkshopReloadKey] = useState(0);
   const [workshopSession, setWorkshopSession] = useState<{
     batchId: string;
@@ -21449,30 +21475,18 @@ export const FulfillmentPage = ({
     void load();
   }, [load]);
 
-  useEffect(() => {
-    localStorage.setItem(FULFILLMENT_WORKSPACE_TAB_STORAGE_KEY, workspaceTab);
-  }, [workspaceTab]);
-
-  // Авто-открытие партии из URL (например /fulfillment/C-3/P-7)
-  useEffect(() => {
-    if (!initialBatchShortId || isLoading) return;
-    const target = batches.find((b) => b.short_id === initialBatchShortId);
-    if (target) {
-      onBatchUrlConsumed?.();
-      void handleOpenDetail(target.id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialBatchShortId, isLoading]);
-
   const handleOpenDetail = async (batchId: string) => {
     setIsOpeningDetail(batchId);
     try {
       const data = await fetchBatchWithItems(batchId);
       setDetailData(data);
       if (accountShortId != null && data.short_id != null) {
-        navigate(`/fulfillment/C-${accountShortId}/P-${data.short_id}`, {
-          replace: true,
-        });
+        const current = parseFulfillmentPath(location.pathname);
+        const next =
+          current.batchShortId === data.short_id
+            ? location.pathname
+            : fulfillmentBatchHref(accountShortId, data.short_id);
+        if (location.pathname !== next) navigate(next);
       }
     } catch {
       /* silent */
@@ -21480,6 +21494,22 @@ export const FulfillmentPage = ({
       setIsOpeningDetail(null);
     }
   };
+
+  // Партия открывается и закрывается по адресу, включая хвост этапа.
+  useEffect(() => {
+    if (isLoading) return;
+    if (!fulfillmentRoute.batchShortId) {
+      if (detailData) {
+        setDetailData(null);
+        setDetailFromArchive(false);
+      }
+      return;
+    }
+    if (detailData?.short_id === fulfillmentRoute.batchShortId) return;
+    const target = batches.find((b) => b.short_id === fulfillmentRoute.batchShortId);
+    if (target) void handleOpenDetail(target.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fulfillmentRoute.batchShortId, isLoading, batches, detailData?.short_id]);
 
   const openBatchExportColumns = (
     batch: FulfillmentBatchWithItems,
@@ -22497,7 +22527,7 @@ export const FulfillmentPage = ({
                 onClose={() => {
                   setDetailData(null);
                   setDetailFromArchive(false);
-                  navigate("/fulfillment", { replace: true });
+                  navigate(fulfillmentHref("batches"));
                 }}
                 onBatchUpdated={handleBatchUpdated}
                 onItemsChanged={handleItemsChanged}

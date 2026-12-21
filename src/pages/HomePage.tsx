@@ -1,10 +1,9 @@
-import { useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Card } from '../components/ui/Card'
 import { ChromeTabs } from '../components/ui/ChromeTabs'
 import { InfoMark } from '../components/ui/InfoMark'
+import { homeHref, parseHomePath, type HomeSection } from '../lib/appRoute'
 import type { Shipment, ShipmentWithStore, Store, TripWithLines } from '../types'
-
-type HomeSection = 'main' | 'production' | 'fulfillment' | 'transport' | 'wb'
 
 interface HomePageProps {
   shipments: ShipmentWithStore[]
@@ -69,7 +68,13 @@ const transitSummary = (trips: TripWithLines[]) => {
 }
 
 export const HomePage = ({ shipments, rawShipments, stores, trips, hasAccount = true, onCreateCompany }: HomePageProps) => {
-  const [section, setSection] = useState<HomeSection>('main')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const section = parseHomePath(location.pathname)
+  const setSection = (next: HomeSection) => {
+    const href = homeHref(next)
+    if (location.pathname !== href) navigate(href)
+  }
   const totalBoxes = shipments.reduce((sum, shipment) => sum + shipment.box_qty, 0)
   const transit = transitSummary(trips)
   const arrived = shipments.filter((shipment) => shipment.status === 'Прибыл').length

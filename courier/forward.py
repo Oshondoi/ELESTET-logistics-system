@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Пересылает один запрос на API Teksher. Пароли Teksher не хранит."""
 
+import base64
 import json
 import os
 import urllib.error
@@ -63,7 +64,17 @@ class Handler(BaseHTTPRequestHandler):
             if str(key).lower() not in SKIP
         }
         raw = job.get("body")
-        data = raw.encode() if isinstance(raw, str) else None
+        raw_b64 = job.get("body_base64")
+        if isinstance(raw_b64, str) and raw_b64:
+            try:
+                data = base64.b64decode(raw_b64, validate=True)
+            except (ValueError, TypeError):
+                self._send(400, "text/plain", b"bad body")
+                return
+        elif isinstance(raw, str):
+            data = raw.encode()
+        else:
+            data = None
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with OPENER.open(request, timeout=120) as response:

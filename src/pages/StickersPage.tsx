@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import type { StickerFormValues, StickerTemplate, StickerBundle, StickerBundleItem, Store, Product } from '../types'
 import { ChromeTabs } from '../components/ui/ChromeTabs'
 import { KizPage } from './KizPage'
@@ -15,6 +16,7 @@ import { LabelConstructor } from '../components/stickers/LabelConstructor'
 import { generateEAN13 } from '../lib/ean13'
 import { fetchProducts, triggerSync } from '../services/productService'
 import { showToast } from '../components/ui/Toast'
+import { parseStickersPath, stickersHref } from '../lib/stickersRoute'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
 import { StickerPrintSettingsModal, type StickerPrintGroupDraft, groupsToStickers } from '../components/stickers/StickerPrintSettingsModal'
 import {
@@ -276,35 +278,36 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     })
   }
 
-  const [mainTab, setMainTab] = useState<'stickers' | 'stickers2' | 'stickers3'>(() => {
-    const saved = localStorage.getItem('stickers_main_tab')
-    if (saved === 'stickers2') return saved
-    if (saved === 'stickers3') return isAdmin ? saved : 'stickers'
-    return 'stickers'
-  })
+  const location = useLocation()
+  const navigate = useNavigate()
+  const route = parseStickersPath(location.pathname)
+  const mainTab: 'stickers' | 'stickers2' | 'stickers3' = route.main === 'kiz' ? 'stickers2' : route.main === 'guide' && isAdmin ? 'stickers3' : 'stickers'
+  const activeTab = route.main === 'stickers' ? route.stickersTab : 'stickers'
+  const openStickersPath = (next: string) => {
+    if (location.pathname !== next) navigate(next)
+  }
   const handleMainTab = (tab: 'stickers' | 'stickers2' | 'stickers3') => {
-    const apply = () => {
-      setMainTab(tab)
-      localStorage.setItem('stickers_main_tab', tab)
-    }
+    const next = tab === 'stickers2'
+      ? stickersHref({ main: 'kiz' })
+      : tab === 'stickers3'
+        ? stickersHref({ main: 'guide' })
+        : stickersHref({ main: 'stickers' })
+    const apply = () => openStickersPath(next)
     if (mainTab === 'stickers' && activeTab === 'constructor' && tab !== 'stickers') constructorLeave.current(apply)
     else apply()
   }
 
-  const [activeTab, setActiveTab] = useState<'stickers' | 'bundles' | 'import' | 'constructor'>(() => {
-    const stored = window.localStorage.getItem('elestet-stickers-tab')
-    if (stored === 'stickers' || stored === 'bundles' || stored === 'import' || stored === 'constructor') return stored
-    return 'stickers'
-  })
-
   const handleTabChange = (tab: 'stickers' | 'bundles' | 'import' | 'constructor') => {
-    const apply = () => {
-      setActiveTab(tab)
-      window.localStorage.setItem('elestet-stickers-tab', tab)
-    }
+    const next = stickersHref({ main: 'stickers', stickersTab: tab })
+    const apply = () => openStickersPath(next)
     if (activeTab === 'constructor' && tab !== 'constructor') constructorLeave.current(apply)
     else apply()
   }
+
+  useEffect(() => {
+    if (route.main === 'guide' && !isAdmin) navigate('/stickers', { replace: true })
+    if (route.main === 'stickers' && route.stickersTab === 'import' && !canImport) navigate('/stickers', { replace: true })
+  }, [route.main, route.stickersTab, isAdmin, canImport, navigate])
   const [barcodeTemplates, setBarcodeTemplates] = useState<LabelTemplate[]>([])
   const [combinedTemplates, setCombinedTemplates] = useState<LabelTemplate[]>([])
   const printSheetRef = useRef<LabelTemplate | null>(null)

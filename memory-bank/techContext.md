@@ -1,5 +1,15 @@
 # Tech Context
 
+## Адреса и трансгран — вечер 21.12.2026
+
+- Адреса вкладок разбирает `src/lib/appRoute.ts`. Стикеры — `src/lib/stickersRoute.ts`. Последний путь страницы лежит в `localStorage` `elestet-page-paths`. Запасной путь стикеров — `elestet-stickers-path`. Этот интерфейс локальный.
+- В production применён `supabase/patch_transgran_short_id.sql`. `transgran_shipments.short_id` уникален внутри аккаунта. Счётчик `account_number_counters.entity` принимает `store`, `batch`, `group`, `transgran`. Триггер выдаёт следующий номер и удалённый не повторяет.
+- В production применён `supabase/patch_transgran_copy_shipment.sql`. `copy_transgran_shipment(uuid)` копирует отклонённый или отменённый документ в новый черновик и возвращает его uuid. В Teksher не отправляет.
+- `teksher-auth` версии 75 развёрнута 21.12.2026. Создание операции трансграна отправляет `products` из GTIN загруженного файла. CSV заканчивается CRLF. `teksherDateTime` для сегодняшней даты Бишкека подставляет текущее время, для прошлой — `23:59:59`. На `origin/main` исходник `teksher-auth` ещё шлёт `products` из `products_payload`. Локальный файл функции новее git. Голый PATCH тела функции не использовать.
+- Файл `supabase/patch_operation_process_description.sql` добавляет `teksher_operations.process_description`. В git он ещё не лежит. Применялся ли он отдельно, в этой записи заново не проверялось.
+- `tnved-sync` версии 14 развёрнута 21.12.2026. Перед upsert одинаковые коды одной пачки схлопываются.
+- `courier/forward.py` на VDS принимает `body_base64` и пересылает байты. Секрет и пароль в банк не писать.
+
 ## Рейсы и трансгран — 21.12.2026
 
 - В production применён `supabase/patch_trip_number_on_create.sql`. `create_trip` пишет `next_trip_number(account_id)`. `update_trip_status` номер не трогает. Колонка `draft_number` снята. `trips.trip_number` обязателен.
@@ -10,7 +20,7 @@
 
 - База вызовов `https://mzkm-facade.teksher.kg`. Пути без `/facade`: `/oauth/login`, `/api/v1`, `/order/api/v1`, `/transgran/api/v1`, `/product_groups_marking`. Сайт кабинета остаётся `https://label.teksher.kg`.
 - `teksher-auth` версия 67 и `tnved-sync` версия 13 развёрнуты 18.12.2026, `verify_jwt` по-прежнему выключен, вход проверяет сама функция. Голый PATCH тела функции не использовать.
-- `supabase/functions/_shared/teksherRoute.ts` узнаёт оба хоста. При ответе курьера `403` и теле `forbidden` вызов идёт напрямую. `courier/forward.py` в репозитории пускает оба хоста. На VDS этот файл 18.12.2026 не выкладывался.
+- `supabase/functions/_shared/teksherRoute.ts` узнаёт оба хоста. При ответе курьера `403` и теле `forbidden` вызов идёт напрямую. `courier/forward.py` в репозитории пускает оба хоста. На VDS этот файл 18.12.2026 не выкладывался. Позже на VDS выложен файл с приёмом `body_base64`.
 
 ## Трансгран из операций — 10.12.2026
 

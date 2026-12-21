@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { invoiceHref, invoicesHref, parseInvoicesPath } from '../lib/appRoute'
 import { fetchBatches, fetchOtkLogs, fetchMarkingLogs, fetchSupplies, fetchBatchConsumables, fetchPackagingLogs } from '../services/fulfillmentService'
 import { fetchWorkTariffs, fetchConsumables, fetchConsumableCatalog } from '../services/directoriesService'
 import { supabase } from '../lib/supabase'
@@ -762,7 +763,13 @@ interface InvoicesPageProps {
 
 export const InvoicesPage = ({ accountId, accountShortId, stores, initialInvoiceShortId, onInvoiceUrlConsumed }: InvoicesPageProps) => {
   const navigate = useNavigate()
-  const [activeTab, setActiveTab] = useState<Tab>('invoice')
+  const location = useLocation()
+  const invoicesRoute = parseInvoicesPath(location.pathname)
+  const activeTab = invoicesRoute.tab
+  const setActiveTab = (tab: Tab) => {
+    const href = invoicesHref(tab)
+    if (location.pathname !== href) navigate(href)
+  }
   const [batches, setBatches] = useState<FulfillmentBatch[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<BatchFilter>('all')
@@ -787,18 +794,19 @@ export const InvoicesPage = ({ accountId, accountShortId, stores, initialInvoice
       .finally(() => setLoading(false))
   }, [accountId])
 
-  // Auto-open invoice from URL
+  // Счёт открывается и закрывается по адресу
   useEffect(() => {
-    if (!initialInvoiceShortId || loading || batches.length === 0) return
-    const target = batches.find((b) => b.short_id === initialInvoiceShortId)
-    if (target) {
-      setSelectedBatch(target)
-      if (accountShortId != null) {
-        navigate(`/invoices/C-${accountShortId}/I-${initialInvoiceShortId}`, { replace: true })
-      }
+    if (loading) return
+    if (!invoicesRoute.invoiceShortId) {
+      if (selectedBatch) setSelectedBatch(null)
+      if (initialInvoiceShortId) onInvoiceUrlConsumed?.()
+      return
     }
-    onInvoiceUrlConsumed?.()
-  }, [initialInvoiceShortId, loading, batches.length])
+    if (selectedBatch?.short_id === invoicesRoute.invoiceShortId) return
+    const target = batches.find((b) => b.short_id === invoicesRoute.invoiceShortId)
+    if (target) setSelectedBatch(target)
+    if (initialInvoiceShortId) onInvoiceUrlConsumed?.()
+  }, [invoicesRoute.invoiceShortId, loading, batches, selectedBatch, initialInvoiceShortId, onInvoiceUrlConsumed])
 
   const storeMap = useMemo(() => {
     const m: Record<string, Store> = {}
@@ -925,7 +933,7 @@ export const InvoicesPage = ({ accountId, accountShortId, stores, initialInvoice
                         onClick={() => {
                           setSelectedBatch(b)
                           if (accountShortId != null && b.short_id != null) {
-                            navigate(`/invoices/C-${accountShortId}/I-${b.short_id}`, { replace: true })
+                            navigate(invoiceHref(accountShortId, b.short_id))
                           }
                         }}
                       >
@@ -1077,7 +1085,7 @@ export const InvoicesPage = ({ accountId, accountShortId, stores, initialInvoice
           }
           onClose={() => {
             setSelectedBatch(null)
-            navigate('/invoices', { replace: true })
+            navigate('/invoices')
           }}
         />
       )}

@@ -1,4 +1,6 @@
 ﻿import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { parseReviewsPath, reviewsHref } from '../lib/appRoute'
 import { AiSettingsModal } from '../components/reviews/AiSettingsModal'
 import { Button } from '../components/ui/Button'
 import { DeleteConfirmModal } from '../components/ui/DeleteConfirmModal'
@@ -161,12 +163,6 @@ const loadAutoSentToday = (): number => {
   return 0
 }
 
-const getSavedTab = (): Tab => {
-  const saved = localStorage.getItem(REVIEWS_TAB_KEY)
-  if (saved === 'queue' || saved === 'answered' || saved === 'templates' || saved === 'test') return saved
-  return 'queue'
-}
-
 export const ReviewsPage = ({
   stores,
   activeAccountId,
@@ -180,11 +176,13 @@ export const ReviewsPage = ({
   const activeStore =
     storesWithKey.find((s) => s.id === selectedStoreId) ?? storesWithKey[0] ?? null
 
-  const [tab, setTabState] = useState<Tab>(getSavedTab)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const tab = parseReviewsPath(location.pathname)
 
   const setTab = (t: Tab) => {
-    localStorage.setItem(REVIEWS_TAB_KEY, t)
-    setTabState(t)
+    const href = reviewsHref(t)
+    if (location.pathname !== href) navigate(href)
   }
 
   // Rows from DB (include ai_reply fields). null = not yet loaded.

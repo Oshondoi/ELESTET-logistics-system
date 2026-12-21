@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import { supabase } from '../lib/supabase'
@@ -13,10 +14,12 @@ import { checkApplyBatch, fetchCachedCodes, fetchCachedOperations, fetchOperatio
 import { fetchFilteredCatalogGtins, fetchGtinLinkFaces, fetchTeksherCatalog, refreshGtinCardsInBatches, syncStoreTeksherCatalog } from '../services/kizLinkService'
 import { KizSelectiveRefreshModal } from '../components/kiz/KizSelectiveRefreshModal'
 import { PhotoThumb } from '../components/ui/PhotoThumb'
+import { InfoMark } from '../components/ui/InfoMark'
 import { Modal } from '../components/ui/Modal'
 import { KizOrderModal, type KizOrderLine } from '../components/kiz/KizOrderModal'
 import { TransgranPanel } from '../components/kiz/TransgranPanel'
 import { getStoreSelectorLabel } from '../lib/storeDisplay'
+import { parseStickersPath, stickersHref } from '../lib/stickersRoute'
 import type { Store } from '../types'
 
 // ── Типы ─────────────────────────────────────────────────────────────────────
@@ -407,15 +410,19 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
     return getStoreSelectorLabel(a).localeCompare(getStoreSelectorLabel(b), 'ru')
   })
   const activeStore = sortedStores.find((store) => store.id === selectedStoreId) ?? sortedStores[0]
-
-  const [tab, setTab] = useState<'main' | 'products' | 'codes' | 'operations' | 'transgran'>(() => {
-    const saved = localStorage.getItem('elestet-kiz-tab')
-    return (saved as 'main' | 'products' | 'codes' | 'operations' | 'transgran' | null) ?? 'main'
-  })
+  const location = useLocation()
+  const navigate = useNavigate()
+  const stickersRoute = parseStickersPath(location.pathname)
+  const tab = stickersRoute.main === 'kiz' ? stickersRoute.kizTab : 'main'
 
   const handleSetTab = (t: 'main' | 'products' | 'codes' | 'operations' | 'transgran') => {
-    setTab(t)
-    localStorage.setItem('elestet-kiz-tab', t)
+    const next = stickersHref({ main: 'kiz', kizTab: t, documentId: t === 'transgran' ? stickersRoute.documentId : null })
+    if (location.pathname !== next) navigate(next)
+  }
+
+  const changeStore = (id: string) => {
+    if (stickersRoute.documentId) navigate(stickersHref({ main: 'kiz', kizTab: 'transgran' }), { replace: true })
+    onStoreChange(id)
   }
 
   // Connection / stats
@@ -803,6 +810,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
       const result = await syncCachedOperations(activeStore.id)
       setOperationsPage(0)
       await loadOperations(0)
+      setTransgranReload((value) => value + 1)
       showAction('ok', `Быстрое обновление. Записано: ${result.written}. Живых проверено: ${result.checked}.`)
     } catch (reason) {
       showAction('err', reason instanceof Error ? reason.message : 'Не удалось обновить операции.')
@@ -821,6 +829,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
       })
       setOperationsPage(0)
       await loadOperations(0)
+      setTransgranReload((value) => value + 1)
       showAction('ok', 'Полный список операций записан. Старые строки не стирались.')
     } catch (reason) {
       showAction('err', reason instanceof Error ? reason.message : 'Не удалось обновить операции.')
@@ -1233,7 +1242,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
         <FbsStoreSelect
           value={activeStore?.id ?? ''}
           stores={storesForSelect}
-          onChange={onStoreChange}
+          onChange={changeStore}
           groupConnected
           labelOnBorder
         />
@@ -1635,7 +1644,7 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
 
         {/* ══════ ТРАНСГРАН ══════ */}
         {tab === 'transgran' && activeStore && (
-          <TransgranPanel store={activeStore} connected={isConnected} reloadToken={transgranReload} onNotify={showAction} />
+          <TransgranPanel store={activeStore} connected={isConnected} reloadToken={transgranReload} onNotify={showAction} onStoreChange={onStoreChange} />
         )}
 
         {/* ══════ КИЗ-КОДЫ ══════ */}
@@ -1942,8 +1951,19 @@ export const KizPage = ({ stores, selectedStoreId, onStoreChange, canManage = fa
                               </td>
                               <td className="px-4 py-3 text-xs text-slate-700">{teksherTypeLabel(opType)}</td>
                               <td className="px-4 py-3">
-                                <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${teksherStatusClass(op.status)}`} title={op.status ?? ''}>
-                                  {teksherStatusLabel(op.status)}
+                                <span className="inline-flex items-center gap-1">
+                                  <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${teksherStatusClass(op.status)}`} title={op.status ?? ''}>
+                                    {teksherStatusLabel(op.status)}
+                                  </span>
+                                  {op.processDescription && (
+                                    <InfoMark
+                                      active
+                                      markClassName="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-red-200 bg-red-50 text-[10px] font-semibold leading-none text-red-700"
+                                      tipClassName="pointer-events-none fixed rounded-lg border border-red-100 bg-white p-2 text-left text-[11px] leading-4 text-red-700 shadow-md"
+                                    >
+                                      {op.processDescription}
+                                    </InfoMark>
+                                  )}
                                 </span>
                               </td>
                               <td className="px-4 py-3 text-right text-xs text-slate-700">{op.kmsCount ?? op.codesCount ?? '—'}</td>

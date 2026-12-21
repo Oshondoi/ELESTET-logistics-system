@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { parsePromotionPath, promotionHref } from '../lib/appRoute'
 import { supabase } from '../lib/supabase'
 import { getStoreSelectorLabel } from '../lib/storeDisplay'
 import type { Store } from '../types'
@@ -121,10 +123,18 @@ export const PromotionPage = ({ stores }: PromotionPageProps) => {
   const [campaignsLoading, setCampaignsLoading] = useState(false)
   const [statsLoading, setStatsLoading] = useState(false)
   const [campaignStats, setCampaignStats] = useState<Record<number, CampaignStat>>({})
+  const location = useLocation()
+  const navigate = useNavigate()
+  const promotionRoute = parsePromotionPath(location.pathname)
   const [activeCampaign, setActiveCampaign] = useState<WbCampaign | null>(null)
   const [clusters, setClusters] = useState<Cluster[]>([])
   const [clusterStats, setClusterStats] = useState<Record<string, ClusterStat>>({})
-  const [clusterTab, setClusterTab] = useState<'all' | 'active' | 'inactive' | 'custom'>('all')
+  const clusterTab = promotionRoute.clusterTab
+  const setClusterTab = (tab: 'all' | 'active' | 'inactive' | 'custom') => {
+    if (!promotionRoute.campaignId) return
+    const href = promotionHref(promotionRoute.campaignId, tab)
+    if (location.pathname !== href) navigate(href)
+  }
   const [clusterSearch, setClusterSearch] = useState('')
   const [clusterLoading, setClusterLoading] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -311,6 +321,16 @@ export const PromotionPage = ({ stores }: PromotionPageProps) => {
     }
   }, [selectedStoreId, dateFrom, dateTo])
 
+  useEffect(() => {
+    if (!promotionRoute.campaignId) {
+      setActiveCampaign(null)
+      return
+    }
+    if (activeCampaign?.advertId === promotionRoute.campaignId) return
+    const found = campaigns.find((campaign) => Number(campaign.advertId) === promotionRoute.campaignId)
+    if (found) void loadCampaignDetail(found)
+  }, [promotionRoute.campaignId, campaigns, activeCampaign, loadCampaignDetail])
+
   // ── Bulk-действия над выбранными кампаниями ─────────────────────────────────
   const bulkToggleCampaigns = async (targetStatus: 'start' | 'pause') => {
     if (selectedCampaigns.size === 0) return
@@ -448,7 +468,7 @@ export const PromotionPage = ({ stores }: PromotionPageProps) => {
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-100 bg-white px-4 py-2.5">
         <select
           value={selectedStoreId}
-          onChange={e => { setSelectedStoreId(e.target.value); setActiveCampaign(null) }}
+          onChange={e => { setSelectedStoreId(e.target.value); navigate('/promotion') }}
           className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           {storesWithKey.map(s => (
@@ -472,7 +492,7 @@ export const PromotionPage = ({ stores }: PromotionPageProps) => {
             <span className="text-slate-300">/</span>
             <button
               type="button"
-              onClick={() => setActiveCampaign(null)}
+              onClick={() => navigate('/promotion')}
               className="text-sm text-blue-600 hover:underline"
             >
               Кампании
@@ -633,7 +653,7 @@ export const PromotionPage = ({ stores }: PromotionPageProps) => {
                           <td className="px-4 py-3 max-w-[260px]">
                             <button
                               type="button"
-                              onClick={() => void loadCampaignDetail(c)}
+                              onClick={() => navigate(promotionHref(Number(c.advertId)))}
                               className="block text-left font-medium text-blue-600 hover:underline leading-tight truncate max-w-full"
                             >
                               {c.name}
@@ -683,7 +703,7 @@ export const PromotionPage = ({ stores }: PromotionPageProps) => {
                               {/* Открыть детали / кластеры */}
                               <button
                                 type="button"
-                                onClick={() => void loadCampaignDetail(c)}
+                                onClick={() => navigate(promotionHref(Number(c.advertId)))}
                                 title="Поисковые кластеры"
                                 className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
                               >

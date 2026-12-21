@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { parseProductsPath, productsHref } from '../lib/appRoute'
 import { createPortal } from 'react-dom'
 import * as XLSX from 'xlsx'
 import { Button } from '../components/ui/Button'
@@ -145,7 +147,13 @@ function getStoredProductExportColumns(): OptionalProductExportColumnKey[] {
 export const ProductsPage = ({ stores, activeAccountId, selectedStoreId, onStoreChange }: ProductsPageProps) => {
   const storesWithKey = stores.filter((s) => s.api_key)
 
-  const [activeTab, setActiveTab] = useState<'import' | 'defects'>('import')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const activeTab = parseProductsPath(location.pathname)
+  const setActiveTab = (tab: 'import' | 'defects') => {
+    const href = productsHref(tab)
+    if (location.pathname !== href) navigate(href)
+  }
 
   const [products, setProducts] = useState<Product[]>([])
   const [lastSync, setLastSync] = useState<StoreSyncLog | null>(null)

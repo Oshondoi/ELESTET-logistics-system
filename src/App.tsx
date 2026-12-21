@@ -22,6 +22,17 @@ import { useMyPermissions } from "./hooks/useMyPermissions";
 import { useRoles } from "./hooks/useRoles";
 import { usePlatformRole } from "./hooks/usePlatformRole";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import {
+  PAGE_ROOTS,
+  fbsHref,
+  pageFromPath,
+  parseFbsPath,
+  parseFulfillmentPath,
+  parseInvoicesPath,
+  pathBelongsToPage,
+  rememberPagePath,
+  rememberedPagePath,
+} from "./lib/appRoute";
 import { getLogoUrl, convertToWebP } from "./lib/companyLogo";
 import {
   canWrite,
@@ -139,34 +150,7 @@ type PageKey =
 
 const SERVICE_OWNER_EMAIL = "sydykovsam@gmail.com";
 
-const PAGE_ROUTES: Record<PageKey, string> = {
-  home: "/",
-  fulfillment: "/fulfillment",
-  shipments: "/shipments",
-  calendar: "/calendar",
-  wms: "/wms",
-  fbs: "/fbs",
-  stores: "/stores",
-  directories: "/directories",
-  products: "/products",
-  reviews: "/reviews",
-  invoices: "/invoices",
-  roles: "/roles",
-  stickers: "/stickers",
-  admin: "/admin",
-  glossary: "/glossary",
-  diary: "/diary",
-  finance_report: "/finance-report",
-  promotion: "/promotion",
-  subscription: "/subscription",
-  payment_result: "/payment/result",
-  tz_prompts: "/tz-prompts",
-  propertie: "/propertie",
-};
-
-const ROUTE_PAGES: Record<string, PageKey> = Object.fromEntries(
-  Object.entries(PAGE_ROUTES).map(([k, v]) => [v, k as PageKey]),
-);
+const PAGE_ROUTES: Record<PageKey, string> = PAGE_ROOTS;
 
 const ACTIVE_PAGE_STORAGE_KEY = "elestet-active-page";
 const ACTIVE_ACCOUNT_STORAGE_KEY = "elestet-active-account-id";
@@ -406,39 +390,34 @@ function App() {
   const roleJoinToken =
     location.pathname.match(/^\/role-join\/([0-9a-f-]{36})\/?$/i)?.[1] ?? null;
 
-  // Разбираем URL вида /fulfillment/C-{n}/P-{m} при первом рендере
+  // Разбираем URL вида /fulfillment/C-{n}/P-{m} и хвост этапа
   const parsedFulfillmentUrl = (() => {
-    const m = location.pathname.match(/^\/fulfillment\/C-(\d+)\/P-(\d+)$/);
-    if (!m) return null;
+    const parsed = parseFulfillmentPath(location.pathname);
+    if (parsed.accountShortId == null || parsed.batchShortId == null) return null;
     return {
-      accountShortId: parseInt(m[1], 10),
-      batchShortId: parseInt(m[2], 10),
+      accountShortId: parsed.accountShortId,
+      batchShortId: parsed.batchShortId,
     };
   })();
   // Разбираем URL вида /invoices/C-{n}/I-{m} при первом рендере
   const parsedInvoiceUrl = (() => {
-    const m = location.pathname.match(/^\/invoices\/C-(\d+)\/I-(\d+)$/);
-    if (!m) return null;
+    const parsed = parseInvoicesPath(location.pathname);
+    if (parsed.accountShortId == null || parsed.invoiceShortId == null) return null;
     return {
-      accountShortId: parseInt(m[1], 10),
-      invoiceShortId: parseInt(m[2], 10),
+      accountShortId: parsed.accountShortId,
+      invoiceShortId: parsed.invoiceShortId,
     };
   })();
 
   const [activePage, setActivePage] = useState<PageKey>(() => {
     // Приоритет: URL > localStorage > 'home'
-    const fromUrl = ROUTE_PAGES[location.pathname];
+    const fromUrl = pageFromPath(location.pathname);
     if (fromUrl) return fromUrl;
-    if (location.pathname.startsWith("/propertie")) return "propertie";
-    if (location.pathname.startsWith("/fulfillment/")) return "fulfillment";
-    if (location.pathname.startsWith("/invoices/")) return "invoices";
     const storedPage = window.localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY);
     if (storedPage && storedPage in PAGE_ROUTES) return storedPage as PageKey;
     return "home";
   });
-  const [fbsSection, setFbsSection] = useState<"orders" | "info" | "guide">(
-    "orders",
-  );
+  const fbsSection = parseFbsPath(location.pathname).top;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true",
   );
@@ -850,46 +829,20 @@ function App() {
     if (requestInviteToken || roleJoinToken) return;
     window.localStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, activePage);
     if (location.pathname === "/my-requests" || location.pathname === "/client-request") return;
-    const route = PAGE_ROUTES[activePage];
-    // Не сбрасываем URL партии если уже на /fulfillment/*
-    if (
-      activePage === "fulfillment" &&
-      location.pathname.startsWith("/fulfillment/")
-    )
-      return;
-    // Не сбрасываем URL счёта если уже на /invoices/*
-    if (activePage === "invoices" && location.pathname.startsWith("/invoices/"))
-      return;
-    if (activePage === "propertie" && location.pathname.startsWith("/propertie"))
-      return;
-    if (location.pathname !== route) {
-      navigate(route, { replace: false });
-    }
+    if (pathBelongsToPage(location.pathname, activePage)) return;
+    const next = rememberedPagePath(activePage);
+    if (location.pathname !== next) navigate(next, { replace: false });
   }, [activePage]);
+
+  useEffect(() => {
+    rememberPagePath(location.pathname);
+  }, [location.pathname]);
 
   // Синхронизация URL → activePage (кнопка "назад" / прямой переход по ссылке)
   useEffect(() => {
-    const pageFromUrl = ROUTE_PAGES[location.pathname];
+    const pageFromUrl = pageFromPath(location.pathname);
     if (pageFromUrl && pageFromUrl !== activePage) {
       setActivePage(pageFromUrl);
-    } else if (
-      !pageFromUrl &&
-      location.pathname.startsWith("/propertie") &&
-      activePage !== "propertie"
-    ) {
-      setActivePage("propertie");
-    } else if (
-      !pageFromUrl &&
-      location.pathname.startsWith("/fulfillment/") &&
-      activePage !== "fulfillment"
-    ) {
-      setActivePage("fulfillment");
-    } else if (
-      !pageFromUrl &&
-      location.pathname.startsWith("/invoices/") &&
-      activePage !== "invoices"
-    ) {
-      setActivePage("invoices");
     }
   }, [location.pathname]);
 
@@ -1380,17 +1333,17 @@ function App() {
                     {
                       label: "FBS Заказы",
                       active: fbsSection === "orders",
-                      onClick: () => setFbsSection("orders"),
+                      onClick: () => navigate(fbsHref({ top: "orders", section: "orders", orderTab: "pending" })),
                     },
                     {
                       label: "Инфо",
                       active: fbsSection === "info",
-                      onClick: () => setFbsSection("info"),
+                      onClick: () => navigate(fbsHref({ top: "info" })),
                     },
                     {
                       label: "Гайд",
                       active: fbsSection === "guide",
-                      onClick: () => setFbsSection("guide"),
+                      onClick: () => navigate(fbsHref({ top: "guide" })),
                     },
                   ]
                 : undefined

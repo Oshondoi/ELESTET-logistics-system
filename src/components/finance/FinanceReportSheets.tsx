@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PhotoThumb } from '../ui/PhotoThumb'
+import { InfoMark } from '../ui/InfoMark'
 import type { FinanceSheetKind, FinanceSheetRow, FinanceStorageDay, FinanceStorageWeight } from '../../services/financeReportService'
 
 const money = (cents: string | null | undefined, currency: string) => {
@@ -288,10 +289,9 @@ const GroupTable = ({ rows, currency, withSize, hidden, photos }: { rows: Financ
                       {column.key === 'net_qty' ? (
                         <span className="inline-flex items-center gap-1">
                           <span>{column.label}</span>
-                          <span className="group/info relative inline-flex shrink-0">
-                            <span className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-slate-800 font-serif text-[11px] italic leading-none text-white">i</span>
-                            <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 hidden whitespace-nowrap rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-sm group-hover/info:block">Формула:<br />Выкуп - Возврат = Итого продаж</span>
-                          </span>
+                          <InfoMark active>
+                            Формула:<br />Выкуп - Возврат = Итого продаж
+                          </InfoMark>
                         </span>
                       ) : column.label}
                     </span>
@@ -805,7 +805,7 @@ const SheetInfo = ({ text }: { text: string }) => {
       {open && createPortal(
         <div
           ref={pop}
-          className="pointer-events-none fixed z-[80] w-max max-h-[calc(100vh-16px)] overflow-hidden rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
+          className="pointer-events-none fixed z-[20000] w-max max-h-[calc(100vh-16px)] overflow-hidden rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
           style={{ left: box?.left ?? 0, top: box?.top ?? 0, visibility: box ? 'visible' : 'hidden' }}
         >
           {text.split('\n').map((line, index) => <span key={index} className="block whitespace-nowrap">{line}</span>)}
@@ -851,7 +851,7 @@ const CompensationInfo = ({ row, currency }: { row: FinanceSheetRow; currency: s
       {open && createPortal(
         <div
           ref={pop}
-          className="pointer-events-none fixed z-[80] w-max max-h-[calc(100vh-16px)] overflow-hidden rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
+          className="pointer-events-none fixed z-[20000] w-max max-h-[calc(100vh-16px)] overflow-hidden rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
           style={{ left: box?.left ?? 0, top: box?.top ?? 0, visibility: box ? 'visible' : 'hidden' }}
         >
           {text.split('\n').map((line, index) => <span key={index} className="block whitespace-nowrap">{line || '\u00a0'}</span>)}
@@ -919,7 +919,7 @@ const PenaltyInfo = ({ row, currency }: { row: FinanceSheetRow; currency: string
       {open && createPortal(
         <div
           ref={pop}
-          className="pointer-events-none fixed z-[80] w-max max-h-[calc(100vh-16px)] overflow-hidden rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
+          className="pointer-events-none fixed z-[20000] w-max max-h-[calc(100vh-16px)] overflow-hidden rounded border border-slate-200 bg-white px-2 py-1 text-left text-sm font-bold leading-5 text-slate-600 shadow-lg"
           style={{ left: box?.left ?? 0, top: box?.top ?? 0, visibility: box ? 'visible' : 'hidden' }}
         >
           <span className="block whitespace-nowrap">Штрафы по артикулам:</span>

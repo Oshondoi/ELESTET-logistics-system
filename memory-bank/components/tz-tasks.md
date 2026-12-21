@@ -5,7 +5,7 @@
 
 ## UI
 - Порядок верхних табов фиксирован: `Обсуждение`, `Задачи`, `Промпты ТЗ`.
-- Ключ localStorage: `elestet-tz-prompts-active-tab`; default `tasks`.
+- С 21.12.2026 верхняя вкладка берётся из адреса: `/tz-prompts` — задачи, `/tz-prompts/prompts`, `/tz-prompts/discussions`. Канон — `memory-bank/components/frontend-shell.md`. Ключ `elestet-tz-prompts-active-tab` больше не источник истины.
 - Форма: компактный textarea, выбор раздела, рабочая кнопка фильтра/сортировки и кнопка «Добавить».
 - Заголовка «Новая задача» и видимой подсказки клавиатуры нет.
 - Enter сохраняет, Shift+Enter добавляет строку.

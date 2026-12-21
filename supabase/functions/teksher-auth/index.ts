@@ -221,7 +221,7 @@ function operationRow(storeId: string, item: JsonObject, syncedAt: string): Json
   if (!operationId) return null
   const product = asObject(item.product)
   const group = asObject(item.productGroupMarkingDto ?? item.productGroupMarking)
-  return {
+  const row: JsonObject = {
     store_id: storeId,
     operation_id: operationId,
     operation_type: codeOf(item.operationType ?? item.type),
@@ -239,6 +239,9 @@ function operationRow(storeId: string, item: JsonObject, syncedAt: string): Json
     product: Object.keys(product).length > 0 ? product : null,
     synced_at: syncedAt,
   }
+  const processDescription = firstText(item.processDescription, item.description)
+  if (processDescription) row.process_description = processDescription
+  return row
 }
 
 function isExtensionAlias(value: string): boolean {
@@ -656,6 +659,15 @@ function isValidGtin14(gtin: string): boolean {
   return (10 - (sum % 10)) % 10 === Number(gtin[13])
 }
 
+function transgranCsvLine(code: string): string {
+  if (/[",\r\n]/.test(code)) return `"${code.replace(/"/g, '""')}"`
+  return code
+}
+
+function transgranCsv(codes: string[]): string {
+  return `${codes.map(transgranCsvLine).join('\r\n')}\r\n`
+}
+
 function hasStructuredCryptoTail(kiz: string): boolean {
   // Prefer true GS1 separators. The fallback is the documented Russian LP
   // structure when a scanner removed ASCII 29: serial(13), AI 91(4), AI 92.
@@ -682,6 +694,76 @@ function mapTransgranStatus(rawValue: unknown): string {
   if (raw === 'WAITING') return 'waiting'
   if (raw === 'PROGRESS' || raw === 'IN_PROGRESS' || raw === 'PROCESSING') return 'progress'
   return raw ? 'progress' : 'waiting'
+}
+
+async function syncLinkedTransgranShipments(
+  svc: ReturnType<typeof createClient>,
+  token: string,
+  storeId: string,
+  actorUserId: string,
+) {
+  const { data: shipmentRows } = await svc.from('transgran_shipments')
+    .select('id, account_id, status, teksher_operation_id, teksher_status, teksher_process_description')
+    .eq('store_id', storeId)
+    .not('teksher_operation_id', 'is', null)
+  const shipments = (shipmentRows ?? []) as JsonObject[]
+  if (shipments.length === 0) return
+
+  const operationIds = [...new Set(shipments.map((row) => String(row.teksher_operation_id ?? '')).filter(Boolean))]
+  const { data: operationRows } = await svc.from('teksher_operations')
+    .select('operation_id, status, process_description, operation_type, type')
+    .eq('store_id', storeId)
+    .in('operation_id', operationIds)
+  const operations = new Map((operationRows ?? []).map((row) => [String(row.operation_id), row as JsonObject]))
+
+  for (const shipment of shipments) {
+    const operationId = String(shipment.teksher_operation_id ?? '')
+    let operation = operations.get(operationId) ?? null
+    let rawStatus = String(operation?.status ?? '').toUpperCase()
+    let description = firstText(operation?.process_description, shipment.teksher_process_description)
+    try {
+      const raw = await teksherJson(`${BASE}/operations/${encodeURIComponent(operationId)}`, token)
+      const detail = operationFromPayload(raw)
+      const fresh = operationRow(storeId, detail, new Date().toISOString())
+      if (fresh) {
+        const patch: JsonObject = { status: fresh.status, synced_at: fresh.synced_at }
+        const detailText = firstText(detail.processDescription, detail.description, fresh.process_description)
+        if (detailText) patch.process_description = detailText
+        if (operation) {
+          await svc.from('teksher_operations').update(patch).eq('store_id', storeId).eq('operation_id', operationId)
+          operation = { ...operation, ...patch }
+        } else {
+          await svc.from('teksher_operations').upsert({ ...fresh, ...patch }, { onConflict: 'store_id,operation_id' })
+          operation = { ...fresh, ...patch }
+        }
+        rawStatus = String(operation.status ?? rawStatus).toUpperCase()
+        description = firstText(operation.process_description, detailText, description)
+      }
+    } catch { /* статус документа обновится из уже записанной операции, если Teksher не ответил */ }
+    if (!rawStatus) continue
+    const mapped = mapTransgranStatus(rawStatus)
+    const sameStatus = rawStatus === String(shipment.teksher_status ?? '').toUpperCase()
+    const sameDescription = description === String(shipment.teksher_process_description ?? '')
+    if (sameStatus && sameDescription) continue
+    const updates: JsonObject = {
+      status: mapped,
+      teksher_status: rawStatus,
+      teksher_process_description: description || null,
+    }
+    if (mapped === 'completed') updates.completed_at = new Date().toISOString()
+    await svc.from('transgran_shipments').update(updates).eq('id', String(shipment.id))
+    if (!sameStatus) {
+      await svc.from('transgran_events').insert({
+        shipment_id: shipment.id,
+        account_id: shipment.account_id,
+        event_type: 'status_synced',
+        old_status: shipment.status,
+        new_status: mapped,
+        actor_user_id: actorUserId,
+        details: { old_teksher_status: shipment.teksher_status, teksher_status: rawStatus },
+      })
+    }
+  }
 }
 
 function transgranOperationId(value: unknown): string | null {
@@ -1187,6 +1269,7 @@ Deno.serve(async (req: Request) => {
       .update({ teksher_ops_cursor: nextCursor })
       .eq('id', store_id)
     if (cursorWriteError) return err(`Операции записаны, но место в очереди живых не сохранилось: ${cursorWriteError.message}`)
+    await syncLinkedTransgranShipments(svc, token, store_id, user.id)
     return ok({ count: writes.length, checked, limit: OPERATION_SYNC_LIMIT })
   }
 
@@ -1245,6 +1328,7 @@ Deno.serve(async (req: Request) => {
       const { error: dropError } = await svc.from(table).delete().eq('store_id', store_id).lt('synced_at', startedAt)
       if (dropError) return err(`Список записан, но старые строки не убрались: ${dropError.message}`)
     }
+    if (action === 'sync_operations') await syncLinkedTransgranShipments(svc, token, store_id, user.id)
     return ok({ page, started_at: startedAt, count: unique.length, total: info.total, last })
   }
 
@@ -1923,9 +2007,27 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const csvCodes = itemRows.map((item) => String(item.kiz_raw ?? item.kiz_normalized ?? '').replace(/[\r\n]+$/g, ''))
+    if (csvCodes.some((code) => !code || !hasStructuredCryptoTail(code))) {
+      return err('В CSV можно отправить только полный КМ с блоком проверки 91/92. Короткий код идентификации Teksher для трансграна не принимает.')
+    }
+    const savedProducts = new Map((Array.isArray(shipment.products_payload) ? shipment.products_payload : []).map((row) => {
+      const product = asObject(row)
+      return [String(product.gtin ?? ''), product] as const
+    }))
+    const products = expectedGtins.map((gtin) => {
+      const saved = savedProducts.get(gtin)
+      const product: JsonObject = { gtin }
+      const productionDate = String(saved?.productionDate ?? '').trim()
+      const expirationDate = String(saved?.expirationDate ?? '').trim()
+      if (productionDate) product.productionDate = productionDate
+      if (expirationDate) product.expirationDate = expirationDate
+      return product
+    })
+
     await svc.from('transgran_shipments').update({ status: 'submitting', last_error: null }).eq('id', shipmentId)
     try {
-      const csv = itemRows.map((item) => String(item.kiz_raw ?? item.kiz_normalized)).join('\n')
+      const csv = transgranCsv(csvCodes)
       const form = new FormData()
       form.append('file', new Blob([csv], { type: 'text/csv;charset=utf-8' }), `transgran-${shipmentId}.csv`)
       let uploadRaw: unknown
@@ -1957,7 +2059,7 @@ Deno.serve(async (req: Request) => {
         recipientInn: String(shipment.recipient_inn),
         recipientKpp: String(shipment.recipient_kpp),
         fileId,
-        products: Array.isArray(shipment.products_payload) ? shipment.products_payload : [],
+        products,
       }
       let createRaw: unknown
       try {
@@ -1981,7 +2083,7 @@ Deno.serve(async (req: Request) => {
       await svc.from('transgran_events').insert({
         shipment_id: shipmentId, account_id: shipment.account_id, event_type: 'submitted_to_teksher',
         old_status: shipment.status, new_status: status, actor_user_id: user.id,
-        details: { operation_id: operationId, file_id: fileId, file_gtins: fileGtins, items: itemRows.length },
+        details: { operation_id: operationId, file_id: fileId, file_gtins: fileGtins, items: itemRows.length, products: products.length },
       })
       return ok({ success: true, operationId, status, teksherStatus: rawStatus, fileId, fileGtins })
     } catch (reason) {
@@ -1993,6 +2095,12 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // ── action: transgran_sync_linked ─────────────────────────────────────────
+  if (action === 'transgran_sync_linked') {
+    await syncLinkedTransgranShipments(svc, token, store_id, user.id)
+    return ok({ synced: true })
+  }
+
   // ── action: transgran_sync ────────────────────────────────────────────────
   if (action === 'transgran_sync') {
     const shipmentId = String(body.shipment_id ?? '')
@@ -2000,22 +2108,42 @@ Deno.serve(async (req: Request) => {
       .eq('id', shipmentId).eq('store_id', store_id).single()
     if (!shipment?.teksher_operation_id) return err('У трансграна ещё нет операции Teksher')
     let raw: unknown
+    let operation: JsonObject = {}
     try {
-      raw = await teksherJson(`${TRANSGRAN_BASE}/operations/${encodeURIComponent(String(shipment.teksher_operation_id))}`, token)
+      raw = await teksherJson(`${BASE}/operations/${encodeURIComponent(String(shipment.teksher_operation_id))}`, token)
+      operation = operationFromPayload(raw)
     } catch {
-      const filtered = await teksherJson(`${TRANSGRAN_BASE}/operations/filter?page=0&size=100`, token)
-      raw = arrayFromResponse(filtered).find((row) => String(row.operationId ?? row.id) === String(shipment.teksher_operation_id))
-      if (!raw) return err('Операция не найдена в актуальном списке Teksher')
+      try {
+        raw = await teksherJson(`${TRANSGRAN_BASE}/operations/${encodeURIComponent(String(shipment.teksher_operation_id))}`, token)
+        operation = asObject(unwrapTeksher(raw))
+      } catch {
+        const filtered = await teksherJson(`${TRANSGRAN_BASE}/operations/filter?page=0&size=100`, token)
+        raw = arrayFromResponse(filtered).find((row) => String(row.operationId ?? row.id) === String(shipment.teksher_operation_id))
+        if (!raw) return err('Операция не найдена в актуальном списке Teksher')
+        operation = asObject(raw)
+      }
     }
-    const operation = asObject(unwrapTeksher(raw))
     const rawStatus = String(operation.status ?? operation.operationStatus ?? '')
+    let description = String(operation.processDescription ?? operation.description ?? '')
+    if (!description) {
+      try {
+        const detail = operationFromPayload(await teksherJson(`${BASE}/operations/${encodeURIComponent(String(shipment.teksher_operation_id))}`, token))
+        description = String(detail.processDescription ?? detail.description ?? '')
+      } catch { /* причина останется пустой, если Teksher её не отдал */ }
+    }
     const status = mapTransgranStatus(rawStatus)
     const updates: JsonObject = {
-      status, teksher_status: rawStatus, teksher_process_description: String(operation.processDescription ?? operation.description ?? '') || null,
+      status, teksher_status: rawStatus, teksher_process_description: description || null,
       response_snapshot: raw, last_error: null,
     }
     if (status === 'completed') updates.completed_at = new Date().toISOString()
     await svc.from('transgran_shipments').update(updates).eq('id', shipmentId)
+    const operationPatch: JsonObject = {}
+    if (rawStatus) operationPatch.status = rawStatus
+    if (description) operationPatch.process_description = description
+    if (Object.keys(operationPatch).length > 0) {
+      await svc.from('teksher_operations').update(operationPatch).eq('store_id', store_id).eq('operation_id', String(shipment.teksher_operation_id))
+    }
     if (status !== shipment.status || rawStatus !== shipment.teksher_status) await svc.from('transgran_events').insert({
       shipment_id: shipmentId, account_id: shipment.account_id, event_type: 'status_synced',
       old_status: shipment.status, new_status: status, actor_user_id: user.id,

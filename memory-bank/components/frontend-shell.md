@@ -1,8 +1,38 @@
 # Frontend Shell
 
+## Адреса вкладок и память возврата — 21.12.2026
+
+Источник истины открытого раздела — адрес. Пока человек на странице, путь не подменяется памятью. Клик по вкладке или подвкладке меняет путь. Обновление страницы и прямая ссылка открывают тот же раздел. Уход со страницы записывает полный текущий путь. Фильтр, раскрытая строка, источник трансграна FBO / FBS / «Операции» и вкладки модалки настроек фулфилмента «Общие» / «Пайплайн» в путь не входят.
+
+Первый заход и прямой заход на основной адрес открывают начало страницы и перезаписывают память этой страницы. Возврат из меню срабатывает только когда текущий путь принадлежит другой странице: тогда открывается последний полный путь из `localStorage` `elestet-page-paths`. Прямой вложенный адрес не заменяется памятью и сам становится новым последним путём. Старый `elestet-stickers-path` читается только если нового пути стикеров ещё нет, и при записи пути стикеров обновляется вместе с общей памятью. Адреса `/request-invite`, `/my-requests` и `/client-request` память страниц не переписывает.
+
+Клик по FBS «Новые» пишет `/fbs`. Адрес `/fbs/pending` тоже открывает «Новые». Клик по сводной фин-отчёта пишет `/finance-report`. Адреса `/finance-report/weekly` и `/finance-report/weekly/summary` тоже открывают сводную. В ролях хвост `customers` открывает внутреннюю вкладку заказчиков `services`. Закрытие партии фулфилмента ведёт на `/fulfillment/batches`. Первая запись этапа с голого адреса партии заменяет историю, следующие этапы добавляют запись. Смена магазина на странице продвижения возвращает `/promotion`. Несохранённое обсуждение ТЗ сначала спрашивает подтверждение и только потом меняет адрес.
+
+Главная: `/` и `/home` — «Основной»; `/home/production`, `/home/fulfillment`, `/home/transport`, `/home/wb`. `/fulfillment` — страница фулфилмента.
+
+Стикеры: `/stickers`, `/stickers/import`, `/stickers/bundles`, `/stickers/constructor`, `/stickers/kiz`, `/stickers/kiz/products`, `/stickers/kiz/codes`, `/stickers/kiz/operations`, `/stickers/kiz/transgran`, `/stickers/kiz/transgran/DT-n` и старый UUID, `/stickers/guide`.
+
+FBS: `/fbs` — заказы «Новые»; статусы `/fbs/pending`, `/fbs/assembling`, `/fbs/delivering`, `/fbs/completed`, `/fbs/cancelled`, `/fbs/archive`; `/fbs/stocks`, `/fbs/report`; для суперадмина `/fbs/info` и `/fbs/guide`.
+
+Фулфилмент: `/fulfillment` и `/fulfillment/batches` — партии; `/fulfillment/requests`, `/fulfillment/workshop`; партия `/fulfillment/C-n/P-m`; этапы `reception`, `reception/declared`, `reception/actual`, `otk`, `packaging`, `marking`, `packing`, `logistics`.
+
+Роли: `/roles`; `/roles/outsource` и `/roles/outsource/partners` — исполнители; `/roles/outsource/customers` — заказчики; `/roles/outsource/invites` и `/roles/outsource/invites/incoming` — входящие; `/roles/outsource/invites/outgoing` — исходящие.
+
+Фин-отчёт: `/finance-report/dashboard`; `/finance-report` и `/finance-report/weekly` — отчёт, сводная; виды `/finance-report/weekly/summary`, `article`, `detail`, `barcode`.
+
+Счета: `/invoices`, `/invoices/payroll`, `/invoices/earned`, счёт `/invoices/C-n/I-m`.
+
+Продвижение: `/promotion`, `/promotion/{id кампании}`, кластеры `all`, `active`, `inactive`, `custom`.
+
+Один уровень: `/products` и `/products/defects`; `/directories`, `/directories/work`, `/directories/consumables`, `/directories/currencies`; `/reviews`, `/reviews/answered`, `/reviews/templates`, `/reviews/test`; `/admin` и хвосты `subscriptions`, `access`, `team`, `plans`, `scanners`, `request-links`, `implementation`, `payment`, `calendar-billing`, `mail-queue`, `domains`; `/tz-prompts`, `/tz-prompts/prompts`, `/tz-prompts/discussions`. Недвижимость уже была: `/propertie`, `/propertie/base`, `/propertie/buyers`.
+
+Без вкладок в адресе: `/calendar`, `/shipments`, `/wms`, `/stores`, `/subscription`, `/glossary`, `/diary`, `/payment/result`.
+
+Код — `src/lib/appRoute.ts`, `src/lib/stickersRoute.ts`, `src/App.tsx`. Локально, на `elestet.net` ещё не выложен.
+
 ## Home dashboards — 21.12.2026
 
-- `/` is the dashboards page. Main tabs: «Основной», «Производство», «Фулфилмент», «Перевозка», «WB данные». The previous home cards sit in «Основной». The «В пути» card reads trip lines with status «В пути». Icon rule: `memory-bank/components/elestet-design.md`.
+- `/` remains an entry to the dashboards. The home root is now `/home`. Main tabs: «Основной», «Производство», «Фулфилмент», «Перевозка», «WB данные». The previous home cards sit in «Основной». The «В пути» card reads trip lines with status «В пути». Icon rule: `memory-bank/components/elestet-design.md`. Tab paths are in the section above.
 
 ## Request workflow update — 30.09.2026
 

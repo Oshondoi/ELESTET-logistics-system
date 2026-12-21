@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { parseTzPath, tzHref } from '../lib/appRoute'
 import { supabase } from '../lib/supabase'
 import { Modal } from '../components/ui/Modal'
 import { DiscussionsTab } from '../components/admin/DiscussionsTab'
@@ -657,10 +659,9 @@ function PromptCard({
 // ─── TzPromptsPage ────────────────────────────────────────────────────────────
 
 export function TzPromptsPage() {
-  const [activeTab, setActiveTab] = useState<'prompts' | 'tasks' | 'discussions'>(() => {
-    const savedTab = localStorage.getItem('elestet-tz-prompts-active-tab')
-    return savedTab === 'tasks' || savedTab === 'prompts' || savedTab === 'discussions' ? savedTab : 'tasks'
-  })
+  const location = useLocation()
+  const navigate = useNavigate()
+  const activeTab = parseTzPath(location.pathname)
   const [prompts, setPrompts] = useState<TzPrompt[]>([])
   const [loading, setLoading] = useState(true)
   const [showDone, setShowDone] = useState(false)
@@ -748,7 +749,8 @@ export function TzPromptsPage() {
   const changeActiveTab = (nextTab: 'prompts' | 'tasks' | 'discussions') => {
     if (nextTab === activeTab) return
     if (activeTab === 'discussions' && discussionHasUnsaved && !window.confirm('Несохранённые отметки обсуждения будут отменены. Продолжить?')) return
-    setActiveTab(nextTab)
+    const href = tzHref(nextTab)
+    if (location.pathname !== href) navigate(href)
   }
 
   if (loading) {

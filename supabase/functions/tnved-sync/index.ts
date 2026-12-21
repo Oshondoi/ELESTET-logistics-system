@@ -131,21 +131,29 @@ Deno.serve(async (req: Request) => {
         })
       }
 
-      const totalEl = Number((d.page as Record<string, unknown>)?.totalElements ?? d.totalElements ?? 0)
+      const pageInfo = (d.page ?? {}) as Record<string, unknown>
+      const totalEl = Number(pageInfo.totalElements ?? d.totalElements ?? 0)
+      const totalPages = Number(pageInfo.totalPages ?? d.totalPages ?? 0)
       if (totalEl > 0) total = totalEl
-      if (items.length < PAGE_SIZE || (total > 0 && allRows.length >= total) || page > 300) break
+      if (items.length < PAGE_SIZE || (totalPages > 0 && page + 1 >= totalPages) || page > 300) break
       page++
     }
 
-    if (allRows.length === 0) {
+    // Один код может прийти с Teksher несколько раз. Повтор в одной записи
+    // Postgres отвергает: ON CONFLICT DO UPDATE не может задеть строку дважды.
+    const uniqueRows = new Map<string, (typeof allRows)[number]>()
+    for (const row of allRows) uniqueRows.set(row.code, row)
+    const rows = [...uniqueRows.values()]
+
+    if (rows.length === 0) {
       return resp({ error: 'Teksher вернул 0 кодов ТН ВЭД' })
     }
 
     // Пакетный upsert по 500 строк
     const BATCH = 500
     const upsertErrors: string[] = []
-    for (let i = 0; i < allRows.length; i += BATCH) {
-      const { error } = await svc.from('tnved_codes').upsert(allRows.slice(i, i + BATCH), { onConflict: 'code' })
+    for (let i = 0; i < rows.length; i += BATCH) {
+      const { error } = await svc.from('tnved_codes').upsert(rows.slice(i, i + BATCH), { onConflict: 'code' })
       if (error) upsertErrors.push(error.message)
     }
 
@@ -155,7 +163,7 @@ Deno.serve(async (req: Request) => {
 
     // ── Синхронизируем шаблоны атрибутов для каждой уникальной подгруппы ─────────────────────────
     const uniqueSubgroups = new Map<number, string>()
-    for (const row of allRows) {
+    for (const row of rows) {
       if (row.subgroup_id != null && !uniqueSubgroups.has(row.subgroup_id)) {
         uniqueSubgroups.set(row.subgroup_id, row.subgroup_name ?? '')
       }
@@ -180,9 +188,9 @@ Deno.serve(async (req: Request) => {
     }
 
     // Обновить метаданные
-    await svc.from('tnved_meta').upsert({ id: 1, last_sync_at: now, total_codes: allRows.length })
+    await svc.from('tnved_meta').upsert({ id: 1, last_sync_at: now, total_codes: rows.length })
 
-    return resp({ success: true, synced: allRows.length, pages: page + 1, subgroups: uniqueSubgroups.size, templatesSynced })
+    return resp({ success: true, synced: rows.length, pages: page + 1, subgroups: uniqueSubgroups.size, templatesSynced })
 
   } catch (e) {
     return resp({ error: `Неожиданная ошибка: ${(e as Error).message}` })

@@ -1,4 +1,6 @@
 ﻿import { useState, useEffect, useCallback } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { parseRolesPath, rolesHref } from '../lib/appRoute'
 import { supabase } from '../lib/supabase'
 import { getLogoUrl } from '../lib/companyLogo'
 import { RoleFormModal } from '../components/roles/RoleFormModal'
@@ -212,28 +214,28 @@ export const RolesPage = ({
   canManage = true,
   isOwnerOrAdmin = false,
 }: RolesPageProps) => {
-  // Главные вкладки (с запоминанием в localStorage)
-  const [mainTab, setMainTab] = useState<'employees' | 'outsource'>(
-    () => (localStorage.getItem('rolesMainTab') as 'employees' | 'outsource' | null) ?? 'employees'
-  )
-  const [outsourceTab, setOutsourceTab] = useState<'partners' | 'services' | 'invites'>(
-    () => (localStorage.getItem('rolesOutsourceTab') as 'partners' | 'services' | 'invites' | null) ?? 'partners'
-  )
-  const [invitesSubTab, setInvitesSubTab] = useState<'incoming' | 'outgoing'>(
-    () => (localStorage.getItem('rolesInvitesSubTab') as 'incoming' | 'outgoing' | null) ?? 'incoming'
-  )
+  const location = useLocation()
+  const navigate = useNavigate()
+  const rolesRoute = parseRolesPath(location.pathname)
+  const mainTab = rolesRoute.main
+  const outsourceTab = rolesRoute.outsource === 'customers' ? 'services' : rolesRoute.outsource
+  const invitesSubTab = rolesRoute.invites
 
   const handleSetMainTab = (tab: 'employees' | 'outsource') => {
-    setMainTab(tab)
-    localStorage.setItem('rolesMainTab', tab)
+    const href = rolesHref({ main: tab, outsource: rolesRoute.outsource, invites: rolesRoute.invites })
+    if (location.pathname !== href) navigate(href)
   }
   const handleSetOutsourceTab = (tab: 'partners' | 'services' | 'invites') => {
-    setOutsourceTab(tab)
-    localStorage.setItem('rolesOutsourceTab', tab)
+    const href = rolesHref({
+      main: 'outsource',
+      outsource: tab === 'services' ? 'customers' : tab,
+      invites: 'incoming',
+    })
+    if (location.pathname !== href) navigate(href)
   }
   const handleSetInvitesSubTab = (tab: 'incoming' | 'outgoing') => {
-    setInvitesSubTab(tab)
-    localStorage.setItem('rolesInvitesSubTab', tab)
+    const href = rolesHref({ main: 'outsource', outsource: 'invites', invites: tab })
+    if (location.pathname !== href) navigate(href)
   }
 
   // Стейт роли / удаления

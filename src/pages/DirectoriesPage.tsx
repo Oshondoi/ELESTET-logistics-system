@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { directoriesHref, parseDirectoriesPath } from '../lib/appRoute'
 import type { Carrier, Consumable, ConsumableCatalogItem, FulfillmentWorkTariff, Warehouse } from '../types'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
@@ -2638,17 +2640,13 @@ export const DirectoriesPage = ({
     setWsSettings(next)
     void saveWarehouseSettings(accountId, next)
   }
-  const [tab, setTab] = useState<'dirs' | 'work' | 'consumables' | 'currencies'>(
-    () => {
-      const saved = localStorage.getItem('dirs_tab')
-      if (saved === 'dirs' || saved === 'work' || saved === 'consumables' || saved === 'currencies') return saved
-      return 'dirs'
-    }
-  )
+  const location = useLocation()
+  const navigate = useNavigate()
+  const tab = parseDirectoriesPath(location.pathname)
 
   const handleTabChange = (key: 'dirs' | 'work' | 'consumables' | 'currencies') => {
-    localStorage.setItem('dirs_tab', key)
-    setTab(key)
+    const href = directoriesHref(key)
+    if (location.pathname !== href) navigate(href)
   }
 
   const tabs = [

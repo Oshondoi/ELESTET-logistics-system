@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { financeHref, parseFinancePath } from '../lib/appRoute'
 import { FinanceCostModal } from '../components/finance/FinanceCostModal'
 import { FinanceReportSheets, REPORT_COLUMN_GROUPS, financeSheetWithStorage, reportCellText } from '../components/finance/FinanceReportSheets'
 import { supabase } from '../lib/supabase'
@@ -300,26 +302,17 @@ const passesFilter = (row: FinanceSheetRow, filters: ValueFilters, currency: str
   })
 }
 
-const readPlace = () => {
-  const fallback = { tab: 'report' as FinanceTab, section: 'weekly' as FinanceSection, view: 'summary' as ReportView }
-  try {
-    const parsed = JSON.parse(localStorage.getItem(PLACE_KEY) ?? '') as { tab?: string; section?: string; view?: string }
-    const view = REPORT_VIEWS.some((item) => item.id === parsed.view) ? parsed.view as ReportView : fallback.view
-    return {
-      tab: parsed.tab === 'dashboard' ? 'dashboard' as const : fallback.tab,
-      section: parsed.section === 'weekly' ? 'weekly' as const : fallback.section,
-      view,
-    }
-  } catch {
-    return fallback
-  }
-}
-
 export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps) => {
   const list = stores ?? []
-  const place = readPlace()
-  const [tab, setTab] = useState<FinanceTab>(place.tab)
-  const [section, setSection] = useState<FinanceSection>(place.section)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const financeRoute = parseFinancePath(location.pathname)
+  const tab = financeRoute.tab
+  const setTab = (next: FinanceTab) => {
+    const href = financeHref({ tab: next, view: financeRoute.view })
+    if (location.pathname !== href) navigate(href)
+  }
+  const [section, setSection] = useState<FinanceSection>('weekly')
   const [storeId, setStoreId] = useState('')
   const [reportId, setReportId] = useState('')
   const [dateFrom, setDateFrom] = useState('2026-12-07')
@@ -329,7 +322,11 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
   const [openedCheck, setOpenedCheck] = useState<FinanceDocumentCheck | null>(null)
   const checkedCache = useRef<Record<string, FinanceDocumentCheck>>({})
   const [costScope, setCostScope] = useState<'all' | 'report' | null>(null)
-  const [reportView, setReportView] = useState<ReportView>(place.view)
+  const reportView = financeRoute.view
+  const setReportView = (view: ReportView) => {
+    const href = financeHref({ tab: 'report', view })
+    if (location.pathname !== href) navigate(href)
+  }
   const [hiddenColumns, setHiddenColumns] = useState<HiddenColumns>(readColumns)
   const [columnMenu, setColumnMenu] = useState(false)
   const [filters, setFilters] = useState<SavedFilters>(readFilters)
@@ -944,7 +941,11 @@ export const FinanceReportPage = ({ accountId, stores }: FinanceReportPageProps)
           <ChromeTabs
             tabs={[{ id: 'weekly', label: 'Еженедельный' }]}
             value={section}
-            onChange={setSection}
+            onChange={(next) => {
+              setSection(next)
+              const href = financeHref({ tab: 'report', view: reportView })
+              if (location.pathname !== href && location.pathname !== '/finance-report/weekly') navigate(href)
+            }}
           />
         </div>
         {section === 'weekly' && (

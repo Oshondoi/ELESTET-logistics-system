@@ -27,6 +27,7 @@ export type CachedOperation = {
   productGroupCode?: string | null
   product: Record<string, unknown> | null
   applyAwaiting?: boolean | null
+  processDescription?: string | null
 }
 
 export type PrintCode = {
@@ -193,6 +194,7 @@ function cachedOperation(row: Record<string, unknown>): CachedOperation {
     productGroupCode: (row.product_group_code as string | null) ?? null,
     product: (row.product as Record<string, unknown> | null) ?? null,
     applyAwaiting: row.apply_awaiting === true ? true : row.apply_awaiting === false ? false : null,
+    processDescription: typeof row.process_description === 'string' && row.process_description.trim() ? row.process_description.trim() : null,
   }
 }
 
