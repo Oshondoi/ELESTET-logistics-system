@@ -15,7 +15,7 @@ import {
   upsertColumnConfig,
 } from '../services/columnConfigService'
 import { fetchExecutorOptions } from '../services/outsourceService'
-import { fetchIncomingTripLineTransfers } from '../services/tripService'
+import { fetchIncomingTripLineTransfers, logisticsDeleteReason } from '../services/tripService'
 import type { WbSupplySyncResult } from '../services/tripService'
 import { setLogisticsManualDate, writeLogisticsActivity } from '../services/logisticsActivityService'
 import { LogisticsActivityJournal } from '../components/logistics/LogisticsActivityJournal'
@@ -487,7 +487,7 @@ export const ShipmentsPage = ({
       setSelectedLineIds(new Set())
       setBulkDeleteOpen(false)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
+      const message = logisticsDeleteReason(error)
       setBulkDeleteError(`Не удалось удалить выбранные элементы: ${message}`)
     } finally {
       setIsBulkDeleting(false)

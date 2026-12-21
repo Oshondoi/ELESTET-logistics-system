@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { cn, formatDate, pluralRu } from '../../lib/utils'
 import type { ColumnConfig, CustomColDef } from '../../services/columnConfigService'
 import { DEFAULT_COLUMN_CONFIG } from '../../services/columnConfigService'
-import type { WbSupplySyncResult } from '../../services/tripService'
+import { logisticsDeleteReason, type WbSupplySyncResult } from '../../services/tripService'
 import type { ExecutorOption, PaymentStatus, ShipmentStatus, Store, TripFormValues, TripLineFormValues, TripLineWithStore, TripStatus, TripWithLines } from '../../types'
 import { tripStatuses, shipmentStatuses, paymentStatuses } from '../../lib/constants'
 import { supabase } from '../../lib/supabase'
@@ -768,7 +768,7 @@ export const TripTable = ({
 
       setDeleteTarget(null)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
+      const message = logisticsDeleteReason(error)
       setDeleteError(
         deleteTarget.type === 'trip'
           ? `Не удалось удалить рейс: ${message}`

@@ -148,13 +148,30 @@ export const updateTripLineWeight = async (accountId: string, lineId: string, we
   if (error) throw error
 }
 
+const readErrorMessage = (error: unknown): string => {
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string' && message.trim()) return message.trim()
+  }
+  return ''
+}
+
+export const logisticsDeleteReason = (error: unknown): string => {
+  const raw = readErrorMessage(error)
+  if (/access denied/i.test(raw)) return 'нет права'
+  if (/not authenticated/i.test(raw)) return 'нужно войти снова'
+  if (/[А-Яа-яЁё]/.test(raw)) return raw
+  return 'сервер отклонил запрос'
+}
+
 export const archiveTripLine = async (accountId: string, lineId: string): Promise<void> => {
   if (!supabase) throw new Error('Supabase is not configured')
   const { error } = await supabase.rpc('archive_trip_line', {
     p_line_id: lineId,
     p_account_id: accountId,
   })
-  if (error) throw error
+  if (error) throw new Error(logisticsDeleteReason(error))
 }
 
 export const restoreTripLine = async (accountId: string, lineId: string): Promise<void> => {
@@ -163,7 +180,7 @@ export const restoreTripLine = async (accountId: string, lineId: string): Promis
     p_line_id: lineId,
     p_account_id: accountId,
   })
-  if (error) throw error
+  if (error) throw new Error(logisticsDeleteReason(error))
 }
 
 export const fetchArchivedTripLines = async (accountId: string, stores: Store[]): Promise<TripLineWithStore[]> => {
