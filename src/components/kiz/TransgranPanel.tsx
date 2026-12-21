@@ -534,7 +534,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const [pickerQuery, setPickerQuery] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [operationTypeFilterIds, setOperationTypeFilterIds] = useState<string[]>([])
-  const [documentCreatedOnly, setDocumentCreatedOnly] = useState(false)
+  const [documentFilter, setDocumentFilter] = useState<'open' | 'all' | 'created'>('open')
   const [operationsWithDocument, setOperationsWithDocument] = useState<Record<string, boolean>>({})
   const [shipmentChecks, setShipmentChecks] = useState<Record<string, DocumentCheck>>({})
   const [batchDocumentDate, setBatchDocumentDate] = useState('')
@@ -547,6 +547,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const [checking, setChecking] = useState(false)
   const [modal, setModal] = useState(false)
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
+  const [submitError, setSubmitError] = useState('')
   const [useWbRecipient, setUseWbRecipient] = useState(false)
   const [reviewIds, setReviewIds] = useState<string[]>([])
   const [linkFaces, setLinkFaces] = useState<Record<string, string | null>>({})
@@ -561,7 +562,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     setSourceId('')
     setPickerOpen(false)
     setOperationTypeFilterIds([])
-    setDocumentCreatedOnly(false)
+    setDocumentFilter('open')
   }, [store.id])
 
   const refreshDocuments = useCallback(async () => {
@@ -677,6 +678,8 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     setUseWbRecipient(sameRecipient(selected))
     void loadDetails(selected.id).catch((reason) => setMessage({ type: 'error', text: invokeError(reason) }))
   }, [loadDetails, selectedId, selected?.updated_at]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { setSubmitError('') }, [selectedId])
 
   const run = async (task: () => Promise<void>, success?: string) => {
     setLoading(true); setMessage(null)
@@ -794,7 +797,13 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
       ? `Проверка показывает предупреждений: ${warningCount}. Они не закрывают отправку. Подтвердить отправку в Teksher?`
       : 'Создать операцию трансграна в Teksher? После этого редактирование документа будет закрыто.'
     if (!window.confirm(text)) return
-    await invoke(store.id, 'transgran_submit', { shipment_id: selected.id })
+    setSubmitError('')
+    try {
+      await invoke(store.id, 'transgran_submit', { shipment_id: selected.id })
+    } catch (reason) {
+      setSubmitError(invokeError(reason))
+      throw reason
+    }
   }, 'Операция создана в Teksher')
 
   const saveWithoutReload = async () => {
@@ -881,7 +890,8 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     if (operationIds.includes(operation.operation_id)) return false
     const typeFilter = operationTypeFilter(operation.operation_type)
     if (operationTypeFilterIds.length > 0 && !operationTypeFilterIds.includes(typeFilter)) return false
-    if (documentCreatedOnly && !operationsWithDocument[operation.operation_id]) return false
+    if (documentFilter === 'created' && !operationsWithDocument[operation.operation_id]) return false
+    if (documentFilter === 'open' && operationsWithDocument[operation.operation_id]) return false
     return matchesDetails(pickerText, [
       ...Object.values(operation),
       ...operationGtinList(operation),
@@ -895,6 +905,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     return counts
   }, {} as Record<string, number>)
   const documentCreatedCount = printOperations.filter((operation) => !operationIds.includes(operation.operation_id) && operationsWithDocument[operation.operation_id]).length
+  const documentAllCount = printOperations.filter((operation) => !operationIds.includes(operation.operation_id)).length
   const selectedFbo = fboSources.find((row) => row.id === sourceId) ?? null
   const selectedFbs = fbsSources.find((row) => row.wb_supply_id === sourceId) ?? null
   const visibleFbo = fboSources.filter((row) => row.id === sourceId ? false : matchesDetails(pickerText, [
@@ -915,7 +926,7 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
   const openPicker = () => {
     setPickerQuery('')
     setOperationTypeFilterIds([])
-    setDocumentCreatedOnly(false)
+    setDocumentFilter('open')
     setPickerOpen(true)
     if (sourceType !== 'operations') return
     void loadOperationsWithDocument(store.id, printOperations.map((operation) => operation.operation_id), shipments)
@@ -960,7 +971,13 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
     const levels = (itemRows ?? []) as Array<{ validation_level: string; issues?: Issue[] }>
     if (levels.some((item) => item.validation_level === 'error' || (item.issues ?? []).some((issue) => issue.code === 'already_in_transgran'))) throw new Error('В документе есть КИЗы с ошибкой.')
     if (levels.some((item) => item.validation_level === 'unchecked')) throw new Error('Проверка не закрыла все КИЗы.')
-    await invoke(store.id, 'transgran_submit', { shipment_id: selected.id })
+    setSubmitError('')
+    try {
+      await invoke(store.id, 'transgran_submit', { shipment_id: selected.id })
+    } catch (reason) {
+      setSubmitError(invokeError(reason))
+      throw reason
+    }
     const rest = reviewIds.filter((id) => id !== selected.id)
     setReviewIds(rest)
     if (rest[0]) setSelectedId(rest[0])
@@ -1017,10 +1034,10 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
           </div>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <label className="text-xs font-medium text-slate-500">Номер документа<input value={form.document_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, document_number: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
-            <label className="text-xs font-medium text-slate-500">Товарная группа<input value={form.product_group_name || form.product_group_alias || 'Группа не найдена'} readOnly className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" /></label>
-            <label className="text-xs font-medium text-slate-500">Дата документа<input type="date" max={today} value={form.document_date ?? ''} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setForm((current) => ({ ...current, document_date: value })) }} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
-            <label className="text-xs font-medium text-slate-500">Дата отгрузки<input type="date" max={today} value={form.shipment_date ?? ''} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setForm((current) => ({ ...current, shipment_date: value })) }} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+            <label className="text-xs font-medium text-slate-500">Номер документа<input value={form.document_number ?? ''} onChange={(event) => setForm((current) => ({ ...current, document_number: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-black px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+            <label className="text-xs font-medium text-slate-500">Товарная группа<input value={form.product_group_name || form.product_group_alias || 'Группа не найдена'} readOnly className="mt-1 w-full rounded-lg border border-black bg-slate-50 px-3 py-2 text-sm text-slate-700" /></label>
+            <label className="text-xs font-medium text-slate-500">Дата документа<input type="date" max={today} value={form.document_date ?? ''} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setForm((current) => ({ ...current, document_date: value })) }} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-black px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+            <label className="text-xs font-medium text-slate-500">Дата отгрузки<input type="date" max={today} value={form.shipment_date ?? ''} onChange={(event) => { const value = event.target.value; if (value && value > today) return; setForm((current) => ({ ...current, shipment_date: value })) }} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-black px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
           </div>
 
           <div className="mt-4">
@@ -1033,16 +1050,16 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
               <span className="text-sm text-slate-600">Данные получателя</span>
             </label>
             <div className="mt-3 grid gap-4 sm:grid-cols-3">
-              <label className="text-xs font-medium text-slate-500">Получатель<input value={form.recipient_name ?? ''} onChange={(event) => setForm((current) => ({ ...current, recipient_name: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
-              <label className="text-xs font-medium text-slate-500">ИНН<input value={form.recipient_inn ?? ''} onChange={(event) => setForm((current) => ({ ...current, recipient_inn: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
-              <label className="text-xs font-medium text-slate-500">КПП<input value={form.recipient_kpp ?? ''} onChange={(event) => setForm((current) => ({ ...current, recipient_kpp: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+              <label className="text-xs font-medium text-slate-500">Получатель<input value={form.recipient_name ?? ''} onChange={(event) => setForm((current) => ({ ...current, recipient_name: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-black px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+              <label className="text-xs font-medium text-slate-500">ИНН<input value={form.recipient_inn ?? ''} onChange={(event) => setForm((current) => ({ ...current, recipient_inn: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-black px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
+              <label className="text-xs font-medium text-slate-500">КПП<input value={form.recipient_kpp ?? ''} onChange={(event) => setForm((current) => ({ ...current, recipient_kpp: event.target.value }))} disabled={Boolean(selected.teksher_operation_id)} className="mt-1 w-full rounded-lg border border-black px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50" /></label>
             </div>
           </div>
           <p className="mt-4 text-sm text-slate-600">КИЗов в этом документе: {items.length}</p>
 
-          {DATE_GROUPS.has(String(form.product_group_alias)) && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-xs font-semibold text-amber-800">Teksher требует даты по каждому GTIN этой группы</p><div className="mt-2 space-y-2">{gtins.map((gtin) => { const row = productsPayload.find((entry) => entry.gtin === gtin); return <div key={gtin} className="grid items-center gap-2 sm:grid-cols-[160px_1fr_1fr]"><span className="font-mono text-xs text-slate-700">{gtin}</span><input type="date" value={row?.productionDate ?? ''} onChange={(event) => setProductDate(gtin, 'productionDate', event.target.value)} className="rounded-lg border border-amber-200 px-2 py-1.5 text-xs" /><input type="date" value={row?.expirationDate ?? ''} onChange={(event) => setProductDate(gtin, 'expirationDate', event.target.value)} className="rounded-lg border border-amber-200 px-2 py-1.5 text-xs" /></div> })}</div></div>}
+          {DATE_GROUPS.has(String(form.product_group_alias)) && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-xs font-semibold text-amber-800">Teksher требует даты по каждому GTIN этой группы</p><div className="mt-2 space-y-2">{gtins.map((gtin) => { const row = productsPayload.find((entry) => entry.gtin === gtin); return <div key={gtin} className="grid items-center gap-2 sm:grid-cols-[160px_1fr_1fr]"><span className="font-mono text-xs text-slate-700">{gtin}</span><input type="date" value={row?.productionDate ?? ''} onChange={(event) => setProductDate(gtin, 'productionDate', event.target.value)} className="rounded-lg border border-black px-2 py-1.5 text-xs" /><input type="date" value={row?.expirationDate ?? ''} onChange={(event) => setProductDate(gtin, 'expirationDate', event.target.value)} className="rounded-lg border border-black px-2 py-1.5 text-xs" /></div> })}</div></div>}
 
-          {selected.last_error && <p className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700">{selected.last_error}</p>}
+          {submitError && <p className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700">{submitError}</p>}
           {selected.teksher_process_description && <p className="mt-4 rounded-xl bg-blue-50 p-3 text-xs text-blue-700">Teksher: {selected.teksher_process_description}</p>}
 
           {sendBlock && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{sendBlock}</p>}
@@ -1112,8 +1129,15 @@ export function TransgranPanel({ store, connected, reloadToken = 0, onNotify }: 
                 <div className="mt-1 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white">
                   <button
                     type="button"
-                    onClick={() => setDocumentCreatedOnly((current) => !current)}
-                    className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${documentCreatedOnly ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
+                    onClick={() => setDocumentFilter((current) => current === 'all' ? 'open' : 'all')}
+                    className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm ${documentFilter === 'all' ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
+                  >
+                    Всё · {documentAllCount}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDocumentFilter((current) => current === 'created' ? 'open' : 'created')}
+                    className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-0 ${documentFilter === 'created' ? 'bg-emerald-50 hover:bg-emerald-100' : 'bg-rose-50 hover:bg-rose-100'}`}
                   >
                     Документ создан · {documentCreatedCount}
                   </button>

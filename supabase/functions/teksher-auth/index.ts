@@ -587,6 +587,12 @@ async function teksherJson(url: string, token: string, init?: RequestInit): Prom
   return data
 }
 
+function teksherDateTime(value: unknown) {
+  const text = String(value ?? '').trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T00:00:00`
+  return text
+}
+
 function exactMarkingCode(row: JsonObject): string {
   return String(row.code ?? row.markingCode ?? row.barcode ?? '')
 }
@@ -1917,8 +1923,8 @@ Deno.serve(async (req: Request) => {
         countryCode: String(shipment.operation_country_code || 'RU'),
         extension: String(shipment.product_group_alias),
         documentNumber: String(shipment.document_number),
-        documentDate: String(shipment.document_date),
-        shipmentDate: String(shipment.shipment_date),
+        documentDate: teksherDateTime(shipment.document_date),
+        shipmentDate: teksherDateTime(shipment.shipment_date),
         recipientName: String(shipment.recipient_name),
         recipientInn: String(shipment.recipient_inn),
         recipientKpp: String(shipment.recipient_kpp),
@@ -1946,8 +1952,9 @@ Deno.serve(async (req: Request) => {
       return ok({ success: true, operationId, status, teksherStatus: rawStatus, fileId, fileGtins })
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'Не удалось создать трансгран'
-      await svc.from('transgran_shipments').update({ status: 'error', last_error: message }).eq('id', shipmentId)
-      await svc.from('transgran_events').insert({ shipment_id: shipmentId, account_id: shipment.account_id, event_type: 'submit_failed', old_status: 'submitting', new_status: 'error', actor_user_id: user.id, details: { message } })
+      const restoreStatus = shipment.status === 'error' || shipment.status === 'submitting' ? 'ready' : shipment.status
+      await svc.from('transgran_shipments').update({ status: restoreStatus, last_error: null }).eq('id', shipmentId)
+      await svc.from('transgran_events').insert({ shipment_id: shipmentId, account_id: shipment.account_id, event_type: 'submit_failed', old_status: 'submitting', new_status: restoreStatus, actor_user_id: user.id, details: {} })
       return err(message)
     }
   }
