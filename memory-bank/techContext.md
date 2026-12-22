@@ -2,7 +2,7 @@
 
 ## Окно заявки и текущий коммит — 23.12.2026
 
-- На `origin/main` сейчас `7e40744`. Окно заявки вошло этим коммитом. Живой сайт после пуша в этой записи заново не проверялся. Прежняя запись про `848468f` текущий коммит больше не описывает.
+- На `origin/main` сейчас `c91d188`. Окно заявки вошло коммитом `7e40744`. Живой сайт после пуша в этой записи заново не проверялся. Прежняя запись про `848468f` текущий коммит больше не описывает.
 - Окно заявки: `src/components/fulfillment/RequestWindowVariants.tsx`, `src/components/fulfillment/RequestAddProductModal.tsx`, `src/components/fulfillment/ServiceRequestsPanel.tsx`. Код на `origin/main` с `7e40744`.
 - Номер заказа заявки: `service_requests.order_number`, запись через `set_service_request_order_number`. Обязательность — `fulfillment_settings.request_order_number_required`. Правила экрана: `memory-bank/components/intake-requests.md`.
 
