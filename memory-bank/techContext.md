@@ -1,13 +1,19 @@
 # Tech Context
 
+## Окно заявки и текущий коммит — 23.12.2026
+
+- На `origin/main` сейчас `848468f`. Живой `elestet.net` отдаёт `assets/index-DQoUo-XW.js`. Содержимое бандла в этой записи заново не разбиралось. Прежняя запись про `e561741` и `assets/index-Da4sRyXr.js` текущий коммит больше не описывает.
+- Локальное окно заявки: `src/components/fulfillment/RequestWindowVariants.tsx`, `src/components/fulfillment/RequestAddProductModal.tsx`, `src/components/fulfillment/ServiceRequestsPanel.tsx`. В git этих правок нет.
+- Номер заказа заявки: `service_requests.order_number`, запись через `set_service_request_order_number`. Обязательность — `fulfillment_settings.request_order_number_required`. Правила экрана: `memory-bank/components/intake-requests.md`.
+
 ## Склады поставки и адрес документа — 22.12.2026
 
-- На `origin/main` сейчас `e561741`. Документ трансграна пишется как `/stickers/kiz/transgran/C-n/DT-n` с `b4a9b6e`. Фраза, что этот адрес только локальный, отменена.
+- Документ трансграна пишется как `/stickers/kiz/transgran/C-n/DT-n` с `b4a9b6e`. Фраза, что этот адрес только локальный, отменена. Текущий коммит — раздел 23.12.2026 выше.
 - В production применена строка `warehouses`: `account_id` null, `is_system` false, имя «Без склада назначения». Патч `supabase/patch_unassigned_destination_warehouse.sql` задаёт имя через hex, чтобы повтор не зависел от кодировки клиента. Первая вставка сохранила вопросительные знаки; имя в production после этого исправлено.
 - В production применён `supabase/patch_batch_own_warehouse_without_fbs.sql`. `validate_fulfillment_supply_destination` для `destination_type='fbs'` проверяет, что склад принадлежит исполнителю стадии, и не проверяет `fbs_enabled`.
 - Список «Свой склад» в `src/pages/FulfillmentPage.tsx` больше не фильтрует `fbs_enabled`. Список FBO берёт `isFboDestinationWarehouse`: системный склад WB или общая строка «Без склада назначения».
 - Создание поставки и окно «Изменить склад назначения» используют один `SupplyDestinationMenu` и одну запись `supplyDestinationPayload`.
-- Живой `elestet.net` 22.12.2026 отдаёт `assets/index-Da4sRyXr.js`. В файле есть «Без склада назначения», «Нет своих складов» и «Прибыль будет не точной».
+- 22.12.2026 живой сайт отдавал `assets/index-Da4sRyXr.js`, и в нём были «Без склада назначения», «Нет своих складов» и «Прибыль будет не точной». Текущее имя бандла — раздел 23.12.2026.
 
 ## Адреса и трансгран — вечер 21.12.2026
 

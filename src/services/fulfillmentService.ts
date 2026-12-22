@@ -46,7 +46,7 @@ export const fetchFulfillmentSettings = async (accountId: string): Promise<Fulfi
 
 export const upsertFulfillmentSettings = async (
   accountId: string,
-  settings: Partial<Pick<FulfillmentSettings, 'stage_otk' | 'stage_packaging' | 'stage_marking' | 'stage_packing' | 'stage_logistics'>>,
+  settings: Partial<Pick<FulfillmentSettings, 'stage_otk' | 'stage_packaging' | 'stage_marking' | 'stage_packing' | 'stage_logistics' | 'request_order_number_required'>>,
 
 ): Promise<FulfillmentSettings> => {
   if (!supabase) throw new Error('Supabase is not configured')

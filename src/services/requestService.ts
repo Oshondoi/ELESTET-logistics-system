@@ -70,14 +70,23 @@ export const fetchServiceRequestVersions = async (requestId: string): Promise<Se
 export const createServiceRequestDraft = async (
   accountId: string,
   executorAccountId?: string | null,
+  title = "",
 ): Promise<ServiceRequest> => {
   const { data, error } = await client().rpc("create_service_request_draft", {
     p_applicant_account_id: accountId,
     p_executor_account_id: executorAccountId ?? null,
-    p_title: "",
+    p_title: title,
   });
   throwRpc(error);
   return data as ServiceRequest;
+};
+
+export const setServiceRequestOrderNumber = async (requestId: string, orderNumber: string): Promise<void> => {
+  const { error } = await client().rpc("set_service_request_order_number", {
+    p_request_id: requestId,
+    p_order_number: orderNumber,
+  });
+  throwRpc(error);
 };
 
 export const createServiceRequestFromForm = async (
@@ -383,7 +392,7 @@ export const claimServiceRequestInvite = async (
 
 export interface SaveRequestDraftInput {
   title: string;
-  executorAccountId: string;
+  executorAccountId: string | null;
   executor?: ExecutorAccountSearchResult | null;
   applicantName: string;
   applicantEmail: string;
@@ -524,6 +533,19 @@ export const copyServiceRequest = async (
   });
   throwRpc(error);
   return data as ServiceRequest;
+};
+
+export const fetchExecutorAccount = async (
+  accountId: string,
+): Promise<ExecutorAccountSearchResult | null> => {
+  const { data, error } = await client()
+    .from("accounts")
+    .select("id,short_id,name")
+    .eq("id", accountId)
+    .maybeSingle();
+  throwRpc(error);
+  if (!data || data.short_id == null) return null;
+  return data as ExecutorAccountSearchResult;
 };
 
 export const searchExecutorAccounts = async (

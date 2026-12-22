@@ -11,7 +11,10 @@ import {
   assignServiceRequestResponsible,
   claimServiceRequestInvite,
   copyServiceRequest,
+  createServiceRequestDraft,
   createServiceRequestFromForm,
+  saveServiceRequestDraft,
+  setServiceRequestOrderNumber,
   createServiceRequestInvite,
   fetchServiceRequestVersions,
   getRequestDraftDeviceId,
@@ -27,9 +30,9 @@ import {
   type RequestBatchSummary,
   type ServiceRequestVersion,
 } from "../../services/requestService";
-import { createStoreInSupabase } from "../../services/storeService";
+import { fetchFulfillmentSettings, upsertFulfillmentSettings } from "../../services/fulfillmentService";
 import { RequestExecutorSelect } from "./RequestExecutorSelect";
-import { RequestIntakeEditor } from "./RequestIntakeEditor";
+import { RequestWindowVariants } from "./RequestWindowVariants";
 import { reassignRejectedServiceRequest } from "../../services/requestService";
 import {
   fetchOtkPerformers,
@@ -77,8 +80,21 @@ const tones: Record<ServiceRequest["status"], string> = {
   cancelled: "bg-slate-100 text-slate-500",
 };
 
-const linesToItems = (value: string): ServiceRequestItemDraft[] =>
-  value
+const linesToItems = (value: string): ServiceRequestItemDraft[] => {
+  try {
+    const parsed = JSON.parse(value) as ServiceRequestItemDraft[];
+    if (Array.isArray(parsed)) {
+      return parsed.map((item, position) => ({
+        ...item,
+        barcode: item.barcode ?? "",
+        qty: Math.max(0, Number(item.qty) || 0),
+        position,
+      })).filter((item) => item.barcode || item.name || item.article || item.wb_article || item.photo);
+    }
+  } catch {
+    // Старые черновики хранят строки через точку с запятой.
+  }
+  return value
     .split("\n")
     .map((line, position) => {
       const [barcode = "", name = "", qty = "0", article = ""] = line
@@ -92,14 +108,11 @@ const linesToItems = (value: string): ServiceRequestItemDraft[] =>
         position,
       };
     })
-    .filter((item) => item.barcode || item.name || item.qty > 0);
+    .filter((item) => item.barcode || item.name || item.article);
+};
 
 const itemsToLines = (items: ServiceRequestItemDraft[] | undefined) =>
-  (items ?? [])
-    .map((item) =>
-      [item.barcode, item.name ?? "", item.qty, item.article ?? ""].join("; "),
-    )
-    .join("\n");
+  JSON.stringify(items ?? []);
 
 export const ServiceRequestsPanel = ({
   accountId,
@@ -114,7 +127,6 @@ export const ServiceRequestsPanel = ({
   canStartWork = false,
   canCreateLink,
   clientMode = false,
-  onStoreCreated,
   onBatchesChanged,
   onMyDrafts,
 }: Props) => {
@@ -123,6 +135,10 @@ export const ServiceRequestsPanel = ({
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<ServiceRequest | null>(null);
   const [creating, setCreating] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [orderNumber, setOrderNumber] = useState("");
+  const [orderNumberRequired, setOrderNumberRequired] = useState(false);
+  const [requestSettingsOpen, setRequestSettingsOpen] = useState(false);
   const [reassigning, setReassigning] = useState<ServiceRequest | null>(null);
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(null);
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
@@ -136,10 +152,7 @@ export const ServiceRequestsPanel = ({
     null,
   );
   const [storeDrafts, setStoreDrafts] = useState<StoreDraft[]>([]);
-  const [activeStore, setActiveStore] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [newStoreName, setNewStoreName] = useState("");
-  const [newStoreMarketplace, setNewStoreMarketplace] = useState("wildberries");
   const [inviteUrl, setInviteUrl] = useState("");
   const [inviteCopied, setInviteCopied] = useState(false);
   const [viewing, setViewing] = useState<ServiceRequest | null>(null);
@@ -240,7 +253,6 @@ export const ServiceRequestsPanel = ({
         itemsText: itemsToLines(row.payload.items),
         supplies: row.payload.supplies ?? [],
       })));
-      setActiveStore(0);
       lastActivityRef.current = Date.now();
       setEditing(request);
     } catch (e) {
@@ -250,19 +262,66 @@ export const ServiceRequestsPanel = ({
     }
   };
 
+  const requestTitleForToday = () => {
+    const today = new Date().toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
+    return `Заявка ${today}`;
+  };
+
   const openNew = (defaultExecutor?: ExecutorAccountSearchResult, inviteToken?: string) => {
     setEditing(null);
-    setCreating(true);
-    setTitle("");
+    setCreating(false);
+    setNaming(true);
+    setTitle(requestTitleForToday());
+    setOrderNumber("");
     setName(userName);
     setEmail(userEmail);
     setComment("");
     setExecutor(defaultExecutor ?? null);
     setPendingInviteToken(inviteToken ?? null);
-
     setStoreDrafts([]);
-    setActiveStore(0);
     setError("");
+  };
+
+  const closeOnlyRef = useRef(false);
+
+  const createRequest = async (openAfter: boolean) => {
+    setSaving(true);
+    setError("");
+    try {
+      const nextTitle = title.trim() || requestTitleForToday();
+      setTitle(nextTitle);
+      const created = await createServiceRequestDraft(accountId, executor?.id ?? null, nextTitle);
+      await setServiceRequestOrderNumber(created.id, orderNumberRequired ? orderNumber : "");
+      const saved = await saveServiceRequestDraft(created.id, {
+        title: nextTitle,
+        executorAccountId: executor?.id ?? null,
+        applicantName: name,
+        applicantEmail: email,
+        comment: "",
+        stores: [],
+      });
+      setNaming(false);
+      setPendingInviteToken(null);
+      await load();
+      if (openAfter) await openEditor({ ...saved, stores: [] });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось создать заявку");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const beginCreate = (closeOnly: boolean) => {
+    if (!title.trim()) {
+      setError("Введите название");
+      return;
+    }
+    if (orderNumberRequired && !orderNumber.trim()) {
+      setError("Укажите номер заказа");
+      return;
+    }
+    closeOnlyRef.current = closeOnly;
+    void createRequest(!closeOnly);
   };
 
   const closeEditor = async (persist = true) => {
@@ -271,8 +330,30 @@ export const ServiceRequestsPanel = ({
       catch (e) { setError(e instanceof Error ? e.message : "Не удалось сохранить черновик"); return; }
     }
     setCreating(false);
+    setNaming(false);
     setEditing(null);
     setPendingInviteToken(null);
+  };
+
+  useEffect(() => {
+    let active = true;
+    void fetchFulfillmentSettings(accountId)
+      .then((row) => { if (active) setOrderNumberRequired(Boolean(row?.request_order_number_required)); })
+      .catch(() => { if (active) setError("Не удалось загрузить настройки заявок"); });
+    return () => { active = false; };
+  }, [accountId]);
+
+  const saveOrderNumberRequired = async (value: boolean) => {
+    setSaving(true);
+    setError("");
+    try {
+      const saved = await upsertFulfillmentSettings(accountId, { request_order_number_required: value });
+      setOrderNumberRequired(Boolean(saved.request_order_number_required));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить настройку");
+    } finally {
+      setSaving(false);
+    }
   };
 
   useEffect(() => {
@@ -356,7 +437,7 @@ export const ServiceRequestsPanel = ({
   const save = async (submit: boolean) => {
     if (!editing && !creating) return;
     if (!resolvedExecutorId) {
-      setError("Выберите исполнителя");
+      setError("Выберите получателя");
       return;
     }
     setSaving(true);
@@ -444,59 +525,12 @@ export const ServiceRequestsPanel = ({
     setInviteCopied(false);
   };
 
-  const addStore = (storeId: string) => {
-    if (!storeId || storeDrafts.some((row) => row.storeId === storeId)) return;
-    setStoreDrafts((current) => [
-      ...current,
-      {
-        storeId,
-        deliveryMode: "self_delivery",
-        intakeMode: "bulk",
-        itemsText: "",
-        supplies: [],
-      },
-    ]);
-    setActiveStore(storeDrafts.length);
-  };
-
-  const createStore = async () => {
-    if (!newStoreName.trim()) return;
-    setSaving(true);
-    try {
-      const store = await createStoreInSupabase(
-        { name: newStoreName, marketplace: newStoreMarketplace },
-        accountId,
-      );
-      onStoreCreated?.(store);
-      addStore(store.id);
-      setNewStoreName("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось создать магазин");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const availableStores = useMemo(
-    () =>
-      stores.filter(
-        (store) =>
-          !store.deleted_at &&
-          !storeDrafts.some((draft) => draft.storeId === store.id),
-      ),
-    [stores, storeDrafts],
-  );
   const visibleRequests = useMemo(() => requests.filter((request) =>
     (requestFilter === "cancelled" ? request.status === "cancelled" : request.status !== "cancelled") &&
     (directionFilter === "all" || (directionFilter === "incoming"
       ? request.executor_account_id === accountId
       : request.applicant_account_id === accountId))
   ), [requests, requestFilter, directionFilter, accountId]);
-  const currentStoreDraft = storeDrafts[activeStore];
-  const currentStore = currentStoreDraft
-    ? stores.find((store) => store.id === currentStoreDraft.storeId)
-    : null;
-
   if (loading)
     return (
       <div className="rounded-3xl bg-white py-16 text-center text-sm text-slate-400">
@@ -537,12 +571,20 @@ export const ServiceRequestsPanel = ({
           </button>
         )}
         {canCreate && (
-          <button type="button" onClick={createDraft} className="elestet-btn elestet-btn-primary">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            Новая заявка
-          </button>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setRequestSettingsOpen(true)} className="elestet-btn elestet-btn-compact" aria-label="Настройки" title="Настройки">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+            <button type="button" onClick={createDraft} className="elestet-btn elestet-btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Новая заявка
+            </button>
+          </div>
         )}
       </div>
       {inviteUrl && (
@@ -834,246 +876,89 @@ export const ServiceRequestsPanel = ({
         </div>
       </div>}
 
+      {requestSettingsOpen && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4" onMouseDown={() => !saving && setRequestSettingsOpen(false)}>
+          <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="border-b border-slate-100 px-6 py-5">
+              <p className="text-base font-semibold text-slate-800">Настройки заявок</p>
+            </div>
+            <div className="flex items-center justify-between gap-4 px-6 py-5">
+              <div>
+                <p className="text-sm text-slate-800">Номер заказа обязателен</p>
+                <p className="mt-1 text-xs text-slate-400">Если включено, поле есть при создании заявки и его нужно заполнить.</p>
+              </div>
+              <button type="button" disabled={saving} aria-pressed={orderNumberRequired} onClick={() => void saveOrderNumberRequired(!orderNumberRequired)} className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${orderNumberRequired ? "bg-blue-600" : "bg-slate-200"}`}>
+                <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${orderNumberRequired ? "translate-x-[22px]" : "translate-x-[2px]"}`} />
+              </button>
+            </div>
+            <div className="flex justify-end border-t border-slate-100 px-6 py-4">
+              <button type="button" onClick={() => setRequestSettingsOpen(false)} className="rounded-2xl border border-slate-200 px-4 py-2 text-sm text-slate-500 hover:bg-slate-50">Закрыть</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {naming && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4" onMouseDown={() => setNaming(false)}>
+          <div className="w-full max-w-2xl overflow-visible rounded-3xl bg-white shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="flex items-center gap-3 rounded-t-3xl border-b border-slate-100 px-6 py-5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-blue-50">
+                <svg viewBox="0 0 24 24" className="h-5 w-5 text-blue-600" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 5v14M5 12h14" /></svg>
+              </div>
+              <p className="text-base font-semibold text-slate-800">Новая заявка</p>
+            </div>
+            <form onSubmit={(event) => { event.preventDefault(); beginCreate(false); }} className="space-y-6 p-8">
+              {error && <div className="rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-600">{error}</div>}
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-slate-500">Название</label>
+                <input autoFocus type="text" value={title} onChange={(event) => setTitle(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100" />
+              </div>
+              {orderNumberRequired && <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-slate-500">Номер заказа</label>
+                <input type="text" value={orderNumber} onChange={(event) => setOrderNumber(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100" />
+              </div>}
+              <RequestExecutorSelect
+                value={executor}
+                onChange={setExecutor}
+                accountId={accountId}
+                selfAccount={accountShortId != null ? { id: accountId, short_id: accountShortId, name: accountName } : null}
+              />
+              <div className="flex items-center justify-between pt-1">
+                <button type="button" disabled={saving} onClick={() => beginCreate(true)} className="rounded-2xl bg-slate-700 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50">{saving && closeOnlyRef.current ? "Создание…" : "Создать и закрыть"}</button>
+                <div className="flex items-center gap-2">
+                  <button type="button" disabled={saving} onClick={() => setNaming(false)} className="rounded-2xl border border-slate-200 px-4 py-2 text-sm text-slate-500 hover:bg-slate-50 disabled:opacity-50">Отмена</button>
+                  <button type="submit" disabled={saving} className="rounded-2xl bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{saving && !closeOnlyRef.current ? "Создание…" : "Далее"}</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {(editing || creating) && (
         <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-4"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/40"
           onMouseDown={() => !saving && closeEditor()}
         >
           <div
-            className="max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"
+            className="flex h-[99vh] w-[99vw] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onMouseDown={(e) => e.stopPropagation()}
             onChangeCapture={() => { lastActivityRef.current = Date.now(); }}
             onKeyDown={() => { lastActivityRef.current = Date.now(); }}
           >
-            <div className="flex justify-between border-b border-slate-100 px-6 py-5">
-              <div>
-                <h2 className="flex items-center gap-3 text-lg font-semibold text-slate-800">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-blue-600">+</span>
-                  {creating ? "Новая заявка" : `R-${editing?.short_id} · ${editing?.current_version ? "Корректировка" : "Редактирование заявки"}`}
-                </h2>
-                <p className="text-xs text-slate-400">
-                  {creating
-                    ? "Номер R появится только после сохранения. Товары добавляются внутри заявки."
-                    : "Наполнение сохраняется в отдельном черновике БД; в журнал попадает подтверждение."}
-                </p>
-              </div>
-              <button
-                onClick={() => void closeEditor()}
-                className="h-8 w-8 rounded-xl text-slate-400 hover:bg-slate-100"
-              >
-                ×
-              </button>
-            </div>
-            <div className="grid gap-3 px-6 pt-5 sm:grid-cols-2">
-              <label className="text-xs text-slate-500">
-                Отправитель
-                <input value={`C-${accountShortId ?? "—"} · ${editing?.applicant_company_name ?? accountName}`} readOnly className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500" />
-              </label>
-              <label className="text-xs text-slate-500">
-                Название
-                <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-                />
-              </label>
-              <RequestExecutorSelect value={executor} onChange={setExecutor} accountId={accountId} disabled={(editing?.current_version ?? 0) > 0} />
-              <label className="text-xs text-slate-500">
-                Имя заявителя
-                <input
-                  disabled={(editing?.current_version ?? 0) > 0}
-                  title={
-                    (editing?.current_version ?? 0) > 0
-                      ? "Меняется отдельным подтверждаемым действием"
-                      : undefined
-                  }
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm disabled:bg-slate-50"
-                />
-              </label>
-              <label className="text-xs text-slate-500">
-                Почта
-                <input
-                  disabled={(editing?.current_version ?? 0) > 0}
-                  title={
-                    (editing?.current_version ?? 0) > 0
-                      ? "Меняется отдельным подтверждаемым действием"
-                      : undefined
-                  }
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm disabled:bg-slate-50"
-                />
-              </label>
-            </div>
-            <label className="mt-3 block px-6 text-xs text-slate-500">
-              Комментарий
-              <textarea
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                rows={2}
-                className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-              />
-            </label>
-            {!creating && <div className="mx-6 mt-4 rounded-2xl border border-slate-200 p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {storeDrafts.map((draft, index) => {
-                  const store = stores.find(
-                    (item) => item.id === draft.storeId,
-                  );
-                  return (
-                    <button
-                      key={draft.storeId}
-                      onClick={() => setActiveStore(index)}
-                      className={`rounded-xl px-3 py-2 text-xs ${activeStore === index ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}
-                    >
-                      A-{store?.short_id ?? "—"} · {store?.name}
-                    </button>
-                  );
-                })}
-                <select
-                  disabled={(editing?.current_version ?? 0) > 0}
-                  value=""
-                  onChange={(e) => addStore(e.target.value)}
-                  className="rounded-xl border px-2 py-2 text-xs"
-                >
-                  <option value="">+ Выбрать магазин</option>
-                  {availableStores.map((store) => (
-                    <option key={store.id} value={store.id}>
-                      A-{store.short_id ?? "—"} · {store.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="mt-3 flex gap-2">
-                <input
-                  placeholder="Новый магазин"
-                  value={newStoreName}
-                  onChange={(e) => setNewStoreName(e.target.value)}
-                  className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm"
-                />
-                <select
-                  value={newStoreMarketplace}
-                  onChange={(e) => setNewStoreMarketplace(e.target.value)}
-                  className="rounded-xl border px-2 text-sm"
-                >
-                  <option value="wildberries">Wildberries</option>
-                  <option value="ozon">Ozon</option>
-                  <option value="other">Другое</option>
-                </select>
-                <button
-                  disabled={(editing?.current_version ?? 0) > 0}
-                  onClick={() => void createStore()}
-                  className="rounded-xl border px-3 text-sm"
-                >
-                  Создать
-                </button>
-              </div>
-              {currentStoreDraft && (
-                <div className="mt-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <p className="font-medium">{currentStore?.name}</p>
-                    <button
-                      disabled={(editing?.current_version ?? 0) > 0}
-                      onClick={() => {
-                        setStoreDrafts((rows) =>
-                          rows.filter((_, index) => index !== activeStore),
-                        );
-                        setActiveStore(0);
-                      }}
-                      className="text-xs text-rose-500"
-                    >
-                      Убрать вкладку
-                    </button>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="text-xs text-slate-500">
-                      Способ приёмки
-                      <select
-                        value={currentStoreDraft.intakeMode}
-                        onChange={(e) =>
-                          setStoreDrafts((rows) =>
-                            rows.map((row, index) =>
-                              index === activeStore
-                                ? {
-                                    ...row,
-                                    intakeMode: e.target
-                                      .value as StoreDraft["intakeMode"],
-                                  }
-                                : row,
-                            ),
-                          )
-                        }
-                        className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-                      >
-                        <option value="bulk">Навалом</option>
-                        <option value="catalog">Каталог</option>
-                        <option value="barcodes">По баркодам</option>
-                        <option value="boxes">Готовые короба</option>
-                      </select>
-                    </label>
-                    <label className="text-xs text-slate-500">
-                      Передача
-                      <select
-                        value={currentStoreDraft.deliveryMode}
-                        onChange={(e) =>
-                          setStoreDrafts((rows) =>
-                            rows.map((row, index) =>
-                              index === activeStore
-                                ? {
-                                    ...row,
-                                    deliveryMode: e.target
-                                      .value as StoreDraft["deliveryMode"],
-                                  }
-                                : row,
-                            ),
-                          )
-                        }
-                        className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-                      >
-                        <option value="self_delivery">Сами отправляют</option>
-                        <option value="pickup">Исполнитель забирает</option>
-                      </select>
-                    </label>
-                  </div>
-                  <RequestIntakeEditor
-                    catalogMode={currentStoreDraft.intakeMode === "catalog"} accountId={accountId} storeId={currentStoreDraft.storeId}
-                    itemsText={currentStoreDraft.itemsText}
-                    onItemsTextChange={(value) => { lastActivityRef.current = Date.now(); setStoreDrafts((rows) => rows.map((row, index) => index === activeStore ? { ...row, itemsText: value } : row)); }}
-                    supplies={currentStoreDraft.supplies}
-                    onSuppliesChange={(value) => { lastActivityRef.current = Date.now(); setStoreDrafts((rows) => rows.map((row, index) => index === activeStore ? { ...row, supplies: value } : row)); }}
-                    boxesMode={currentStoreDraft.intakeMode === "boxes"}
-                  />
-                </div>
-              )}
-            </div>}
-            <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 px-6 py-5">
-              <button
-                disabled={saving || !resolvedExecutorId}
-                onClick={() => void save(false)}
-                className="rounded-2xl border px-4 py-2 text-sm"
-              >
-                {creating ? "Сохранить заявку" : "Сохранить черновик"}
-              </button>
-              {!creating && <button
-                disabled={
-                  saving || !resolvedExecutorId || storeDrafts.length === 0
-                }
-                onClick={() => void save(true)}
-                title={
-                  !resolvedExecutorId
-                    ? "Выберите исполнителя"
-                    : storeDrafts.length === 0
-                      ? "Добавьте магазин"
-                      : undefined
-                }
-                className="rounded-2xl bg-blue-600 px-5 py-2 text-sm font-medium text-white disabled:bg-slate-300"
-              >
-                {(editing?.current_version ?? 0) > 0 ? "Подтвердить корректировку" : "Подтвердить и отправить"}
-              </button>}
-            </div>
+            <RequestWindowVariants
+              title={title}
+              requestId={editing?.short_id != null ? `R-${editing.short_id}` : "—"}
+              storeDrafts={storeDrafts}
+              stores={stores}
+              saving={saving}
+              onStoreDraftsChange={setStoreDrafts}
+              canSubmit={Boolean(resolvedExecutorId) && storeDrafts.length > 0}
+              submitLabel={(editing?.current_version ?? 0) > 0 ? "Подтвердить корректировку" : "Подтвердить и отправить"}
+              onClose={() => void closeEditor()}
+              onSave={() => void save(false)}
+              onSubmit={() => void save(true)}
+            />
           </div>
         </div>
       )}

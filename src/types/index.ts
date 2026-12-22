@@ -818,6 +818,7 @@ export interface FulfillmentSettings {
   stage_marking: boolean;
   stage_packing: boolean;
   stage_logistics: boolean;
+  request_order_number_required?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -1066,6 +1067,15 @@ export interface ServiceRequestItemDraft {
   qty: number;
   notes?: string;
   position?: number;
+  order_number?: string;
+  photo?: string;
+  wb_article?: string;
+  subject?: string;
+  order_status?: string;
+  discrepancy?: string;
+  defect?: string;
+  priority?: string;
+  spec?: string;
 }
 
 export interface ServiceRequestStore {
@@ -1108,6 +1118,7 @@ export interface ServiceRequest {
   invite_id: string | null;
   status: ServiceRequestStatus;
   title: string;
+  order_number?: string | null;
   applicant_name: string | null;
   applicant_email: string | null;
   comment: string | null;

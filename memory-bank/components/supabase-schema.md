@@ -1,5 +1,13 @@
 # Supabase Schema
 
+## Request order number and supply archive permission
+
+- `supabase/patch_service_request_order_number.sql` adds nullable `service_requests.order_number`. Repeats are allowed. `set_service_request_order_number(uuid, text)` writes the trimmed value or null and requires `request_create` on the applicant company. The request editor that uses this column is still local and uncommitted.
+- `supabase/patch_request_order_number_required.sql` adds `fulfillment_settings.request_order_number_required boolean not null default false`. The gear on the requests tab reads and writes this flag per company.
+- Both patches were applied to production during the request-window work. This write did not re-read the live database. The SQL files are not committed.
+- `supabase/patch_archive_trip_line_role_permission.sql` lets `archive_trip_line` and `restore_trip_line` use `trip_line_archive_allowed`. Owner, admin and implementation always pass. Manager and operator keep the old access. Any other member needs `shipments_manage`, and outside status «Формируется» also `shipments_delete_any`. The patch was applied to production during that fix. Business rule: `memory-bank/components/shipments.md`.
+- `wb_finance_report_sheet` sums stored detail `paidAcceptance` into `acceptance_cents` for the article and barcode sheets. Business rule: `memory-bank/components/finance-report.md`.
+
 ## Unassigned destination warehouse and batch own warehouse (applied to production 22.12.2026)
 
 - Patch `supabase/patch_unassigned_destination_warehouse.sql`. One shared `warehouses` row: `account_id` is null, `is_system` is false, name is «Без склада назначения». The name is written from UTF-8 hex. The first insert stored question marks; production was corrected the same day. The row is not a WB warehouse.
