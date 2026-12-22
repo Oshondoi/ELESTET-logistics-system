@@ -38,7 +38,7 @@ FBS: `/fbs` — заказы «Новые»; статусы `/fbs/pending`, `/fb
 
 ## Request window — 23.12.2026
 
-- The fulfillment requests tab opens a local editor `RequestWindowVariants` at 99vw by 99vh. Creation is a separate first window. Rules: `memory-bank/components/intake-requests.md`, section «Окно заявки — 23.12.2026». This editor is uncommitted and is not on `elestet.net`.
+- The fulfillment requests tab opens editor `RequestWindowVariants` at 99vw by 99vh. Creation is a separate first window. Rules: `memory-bank/components/intake-requests.md`, section «Окно заявки — 23.12.2026». The editor is on `origin/main` from `7e40744`. The live site was not rechecked after that push.
 
 ## Request workflow update — 30.09.2026
 
