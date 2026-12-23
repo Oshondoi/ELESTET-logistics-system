@@ -302,7 +302,7 @@ export const ServiceRequestsPanel = ({
       editorDirtyRef.current = false;
       showRequestWindow(request, { ...work, stores });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось открыть черновик");
+      showToast(e instanceof Error ? e.message : "Не удалось открыть черновик");
     } finally {
       window.setTimeout(() => { editorHydratingRef.current = false; }, 0);
     }
@@ -812,6 +812,7 @@ export const ServiceRequestsPanel = ({
                   <input type="checkbox" aria-label="Выбрать все заявки" checked={visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").length > 0 && visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").every((request) => selectedRequestIds.includes(request.id))} onChange={(event) => setSelectedRequestIds(event.target.checked ? visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").map((request) => request.id) : [])} disabled={!canCreate} />
                 </th>
                 <th className="px-4 py-3">ID</th>
+                <th className="px-4 py-3">Номер заказа</th>
                 <th className="px-4 py-3">Заявка</th>
                 <th className="px-4 py-3">Магазины / партии</th>
                 <th className="px-4 py-3">Статус</th>
@@ -839,6 +840,9 @@ export const ServiceRequestsPanel = ({
                       </span>
                       <br />
                       R-{request.short_id}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-slate-800">
+                      {request.order_number?.trim() || "—"}
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-800">

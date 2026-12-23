@@ -49,7 +49,7 @@ export function RequestAddProductModal({
   const [newColor, setNewColor] = useState("");
   const [newArticle, setNewArticle] = useState("");
   const [newSpec, setNewSpec] = useState("");
-  const [newSizes, setNewSizes] = useState<Array<{ size: string; qty: string }>>([{ size: "", qty: "0" }]);
+  const [newSizes, setNewSizes] = useState<Array<{ size: string; qty: string }>>([{ size: "", qty: "" }]);
   const [newPhotos, setNewPhotos] = useState<Array<{ mime: string; file_data: string; url: string }>>([]);
   const [newError, setNewError] = useState("");
 
@@ -67,7 +67,7 @@ export function RequestAddProductModal({
     setNewColor("");
     setNewArticle("");
     setNewSpec("");
-    setNewSizes([{ size: "", qty: "0" }]);
+    setNewSizes([{ size: "", qty: "" }]);
     setNewPhotos([]);
     setNewError("");
   }, [open]);
@@ -286,14 +286,14 @@ export function RequestAddProductModal({
                 ))}
               </div>
             </div>
-            <div className="space-y-2">
+            <div className="divide-y divide-slate-200">
               {newSizes.map((row, index) => (
-                <div key={index} className="flex gap-2">
+                <div key={index} className="flex gap-2 py-2">
                   <input value={row.size} onChange={(event) => setNewSizes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, size: event.target.value.toUpperCase() } : item))} placeholder="Размер" className="w-40 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
-                  <input value={row.qty} onChange={(event) => setNewSizes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qty: event.target.value.replace(/\D/g, "") } : item))} placeholder="Кол-во" className="w-28 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                  <input value={!row.qty || row.qty === "0" ? "" : row.qty} onChange={(event) => setNewSizes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qty: event.target.value.replace(/\D/g, "") } : item))} placeholder="0" className="w-28 rounded-xl border border-slate-200 px-3 py-2 text-sm placeholder:text-slate-400" />
                 </div>
               ))}
-              <button type="button" className="elestet-btn" onClick={() => setNewSizes((current) => [...current, { size: "", qty: "0" }])}>+ размер</button>
+              <button type="button" className="elestet-btn mt-2" onClick={() => setNewSizes((current) => [...current, { size: "", qty: "" }])}>+ размер</button>
             </div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Техническое задание
               <textarea value={newSpec} onChange={(event) => setNewSpec(event.target.value)} className="mt-1 min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
@@ -372,7 +372,7 @@ export function RequestAddProductModal({
                       setSelectedIds((current) => current.includes(product.id) ? current : [...current, product.id]);
                       setQty((current) => {
                         const next = { ...current };
-                        kizSizeRows(product).forEach((row) => { next[row.rowKey] = next[row.rowKey] ?? "0"; });
+                        kizSizeRows(product).forEach((row) => { next[row.rowKey] = next[row.rowKey] ?? ""; });
                         return next;
                       });
                     }}
@@ -410,19 +410,20 @@ export function RequestAddProductModal({
                             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18M6 6l12 12" /></svg>
                           </button>
                         </div>
-                        <div className="mt-3 space-y-2">
+                        <div className="mt-3 divide-y divide-slate-200">
                           {rows.map((row) => (
-                            <div key={row.rowKey} className="flex items-center gap-3">
+                            <div key={row.rowKey} className="flex items-center gap-3 py-2">
                               <div className="min-w-0 flex-1 text-sm">
                                 <span className="font-medium text-slate-700">{row.techSize}</span>
                                 <span className="ml-2 font-mono text-xs text-slate-400">{row.barcode}</span>
                               </div>
                               <input
-                                value={qty[row.rowKey] ?? "0"}
+                                value={!qty[row.rowKey] || qty[row.rowKey] === "0" ? "" : qty[row.rowKey]}
                                 onChange={(event) => setQty((current) => ({ ...current, [row.rowKey]: event.target.value.replace(/\D/g, "") }))}
                                 inputMode="numeric"
+                                placeholder="0"
                                 aria-label={`Количество ${row.techSize}`}
-                                className="w-24 rounded-xl border border-slate-200 bg-white px-3 py-2 text-right text-sm outline-none focus:border-emerald-400"
+                                className="w-24 rounded-xl border border-slate-200 bg-white px-3 py-2 text-right text-sm outline-none placeholder:text-slate-400 focus:border-emerald-400"
                               />
                             </div>
                           ))}
