@@ -6,7 +6,7 @@
 - Номер `R` выдаёт `next_account_number(account_id, 'request')`. Сущность `request` добавлена в `account_number_counters`. Уникальность `(applicant_account_id, short_id)`. Глобальный `service_request_short_id_seq` номер больше не выдаёт.
 - `supabase/patch_request_incoming_accept.sql` применён к production. Сняты `responsible_user_id`, `work_started_at`, `assign_service_request_responsible`, `start_service_request_work`, права `request_assign` и `request_start_work`. Принятие с планом: `accept_service_request_with_plan(uuid, date, date)`. План пишется в `workshop_occupancies` только для `production` и только когда заданы обе даты. Факт пустой.
 - `supabase/patch_self_order_store_reuse.sql` применён к production. `accept_service_request_impl` для самозаказа ставит исполнительским магазином исходный магазин заявителя. Чужую заявку по-прежнему копирует. Физическое удаление магазина запрещено триггером `prevent_store_physical_delete`.
-- Экран: `src/components/fulfillment/ServiceRequestsPanel.tsx`, `src/components/fulfillment/RequestWindowVariants.tsx`, `src/services/requestService.ts`. Этот экран локальный и на `origin/main` ещё не лежит.
+- Экран: `src/components/fulfillment/ServiceRequestsPanel.tsx`, `src/components/fulfillment/RequestWindowVariants.tsx`, `src/services/requestService.ts`. Он лежит на `origin/main` с `5e01722`. Живой сайт после этого пуша заново не проверялся.
 - Правила: `memory-bank/components/intake-requests.md`, раздел «Входящая заявка, тип услуги и номер компании».
 
 ## Черновик заявки, архив и текущий код — 23.12.2026
