@@ -45,6 +45,26 @@ export const fetchServiceRequests = async (
   }));
 };
 
+export const fetchArchivedServiceRequests = async (
+  accountId: string,
+): Promise<ServiceRequest[]> => {
+  const { data, error } = await client()
+    .from("service_requests")
+    .select("*, stores:service_request_stores(*)")
+    .or(
+      `applicant_account_id.eq.${accountId},executor_account_id.eq.${accountId}`,
+    )
+    .not("deleted_at", "is", null)
+    .order("deleted_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map((row: ServiceRequest) => ({
+    ...row,
+    stores: (row.stores ?? [])
+      .filter((store) => !store.deleted_at)
+      .sort((a, b) => a.position - b.position),
+  }));
+};
+
 export const createServiceRequestDraft = async (
   accountId: string,
   executorAccountId?: string | null,
@@ -90,7 +110,15 @@ export const removeServiceRequests = async (requestIds: string[]) => {
     p_request_ids: requestIds,
   });
   throwRpc(error);
-  return data as { deleted: number; cancelled: number };
+  return data as { archived: number };
+};
+
+export const restoreServiceRequests = async (requestIds: string[]) => {
+  const { data, error } = await client().rpc("restore_service_requests", {
+    p_request_ids: requestIds,
+  });
+  throwRpc(error);
+  return data as { restored: number };
 };
 
 export const reassignRejectedServiceRequest = async (requestId: string, executorAccountId: string) => {

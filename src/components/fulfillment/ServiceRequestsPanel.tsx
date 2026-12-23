@@ -18,11 +18,13 @@ import {
   createServiceRequestInvite,
   getRequestDraftDeviceId,
   heartbeatServiceRequestWorkDraft,
+  fetchArchivedServiceRequests,
   fetchServiceRequests,
   openServiceRequestWorkDraft,
   rejectServiceRequest,
   type SaveRequestDraftInput,
   removeServiceRequests,
+  restoreServiceRequests,
   saveServiceRequestWorkDraft,
   startServiceRequestWork,
   submitServiceRequest,
@@ -162,6 +164,8 @@ export const ServiceRequestsPanel = ({
   onMyDrafts,
 }: Props) => {
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [archivedRequests, setArchivedRequests] = useState<ServiceRequest[]>([]);
+  const [archiveLoaded, setArchiveLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<ServiceRequest | null>(null);
@@ -173,7 +177,10 @@ export const ServiceRequestsPanel = ({
   const [reassigning, setReassigning] = useState<ServiceRequest | null>(null);
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(null);
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
-  const [requestFilter, setRequestFilter] = useState<"active" | "cancelled">("active");
+  const [requestFilter, setRequestFilter] = useState<"active" | "cancelled" | "archived">("active");
+  const [archiveConfirm, setArchiveConfirm] = useState<string[] | null>(null);
+  const [isArchiving, setIsArchiving] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [directionFilter, setDirectionFilter] = useState<"all" | "incoming" | "outgoing">("all");
   const [requestSearch, setRequestSearch] = useState("");
   const [title, setTitle] = useState("");
@@ -200,6 +207,10 @@ export const ServiceRequestsPanel = ({
     setError("");
     try {
       setRequests(await fetchServiceRequests(accountId));
+      if (archiveLoaded || requestFilter === "archived") {
+        setArchivedRequests(await fetchArchivedServiceRequests(accountId));
+        setArchiveLoaded(true);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось загрузить заявки");
     } finally {
@@ -207,8 +218,23 @@ export const ServiceRequestsPanel = ({
     }
   };
   useEffect(() => {
+    setArchiveLoaded(false);
+    setArchivedRequests([]);
     void load();
   }, [accountId]);
+
+  const openArchive = async () => {
+    setRequestFilter("archived");
+    setSelectedRequestIds([]);
+    if (archiveLoaded) return;
+    setError("");
+    try {
+      setArchivedRequests(await fetchArchivedServiceRequests(accountId));
+      setArchiveLoaded(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось загрузить архив");
+    }
+  };
 
 
   useEffect(() => {
@@ -237,7 +263,7 @@ export const ServiceRequestsPanel = ({
       name: request.executor_company_name ?? "",
     } : null));
     setInviteUrl("");
-    setStoreDrafts(work?.stores ? work.stores.map((row) => ({
+    setStoreDrafts(work?.stores?.length ? work.stores.map((row) => ({
       storeId: row.store_id,
       deliveryMode: row.delivery_mode,
       intakeMode: row.intake_mode,
@@ -271,7 +297,14 @@ export const ServiceRequestsPanel = ({
       } catch (draftError) {
         if (!isMissingRequestNewProductRpc(draftError)) throw draftError;
       }
-      const stores = [...(work.stores ?? [])];
+      const savedStores = (request.stores ?? []).map((row) => ({
+        store_id: row.applicant_store_id,
+        position: row.position,
+        delivery_mode: row.delivery_mode,
+        intake_mode: row.intake_mode,
+        payload: row.payload,
+      }));
+      const stores = [...(work.stores?.length ? work.stores : savedStores)];
       drafts.forEach((product: { store_id: string; order_article: string; workshop_order_number?: string | null; subject: string; color: string; spec: string; sizes?: Array<{ size: string; qty: number }>; photos?: Array<{ sort_order: number; mime: string; file_data: string }> }) => {
         const photos = [...(product.photos ?? [])].sort((left, right) => left.sort_order - right.sort_order);
         const first = photos[0];
@@ -498,8 +531,8 @@ export const ServiceRequestsPanel = ({
     const timer = window.setInterval(() => {
       if (Date.now() - lastActivityRef.current < 120_000) {
         void heartbeatServiceRequestWorkDraft(editing.id, deviceId)
-          .then((active) => { if (!active) setError("Право редактирования передано другому устройству. Откройте заявку заново."); })
-          .catch(() => setError("Не удалось продлить право редактирования черновика"));
+          .then((active) => { if (!active) setError("Черновик заявки недоступен. Откройте заявку заново."); })
+          .catch(() => setError("Не удалось проверить черновик заявки"));
       }
     }, 30_000);
     return () => window.clearInterval(timer);
@@ -541,23 +574,36 @@ export const ServiceRequestsPanel = ({
     }
   };
 
-  const removeRequests = async (ids: string[]) => {
+  const archiveRequests = async () => {
+    const ids = archiveConfirm ?? [];
     if (!ids.length) return;
-    const selected = requests.filter((request) => ids.includes(request.id));
-    const deleting = selected.filter((request) => request.current_version === 0).length;
-    const cancelling = selected.length - deleting;
-    if (!window.confirm(`Удалить черновиков: ${deleting}. Отменить подтверждённых заявок: ${cancelling}. Продолжить?`)) return;
-    setSaving(true);
+    setIsArchiving(true);
     setError("");
     try {
       await removeServiceRequests(ids);
       setSelectedRequestIds([]);
+      setArchiveConfirm(null);
       await load();
       onBatchesChanged?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось удалить заявки");
+      setError(e instanceof Error ? e.message : "Не удалось переместить заявки в архив");
     } finally {
-      setSaving(false);
+      setIsArchiving(false);
+    }
+  };
+
+  const restoreRequest = async (request: ServiceRequest) => {
+    setRestoringId(request.id);
+    setError("");
+    try {
+      await restoreServiceRequests([request.id]);
+      setArchivedRequests((current) => current.filter((row) => row.id !== request.id));
+      await load();
+      onBatchesChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось восстановить заявку");
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -607,12 +653,13 @@ export const ServiceRequestsPanel = ({
     setInviteCopied(false);
   };
 
-  const filteredRequests = useMemo(() => requests.filter((request) =>
-    (requestFilter === "cancelled" ? request.status === "cancelled" : request.status !== "cancelled") &&
+  const isArchiveTab = requestFilter === "archived";
+  const filteredRequests = useMemo(() => (isArchiveTab ? archivedRequests : requests).filter((request) =>
+    (isArchiveTab || (requestFilter === "cancelled" ? request.status === "cancelled" : request.status !== "cancelled")) &&
     (directionFilter === "all" || (directionFilter === "incoming"
       ? request.executor_account_id === accountId
       : request.applicant_account_id === accountId))
-  ), [requests, requestFilter, directionFilter, accountId]);
+  ), [requests, archivedRequests, requestFilter, directionFilter, accountId, isArchiveTab]);
   const visibleRequests = useMemo(() => {
     const q = requestSearch.trim().toLowerCase();
     if (!q) return filteredRequests;
@@ -766,9 +813,16 @@ export const ServiceRequestsPanel = ({
           tabs={[
             { id: "active", label: "Активные" },
             { id: "cancelled", label: "Отменённые" },
+            { id: "archived", label: "Архив" },
           ]}
           value={requestFilter}
-          onChange={(value) => { setRequestFilter(value); setSelectedRequestIds([]); }}
+          onChange={(value) => {
+            if (value === "archived") void openArchive();
+            else {
+              setRequestFilter(value);
+              setSelectedRequestIds([]);
+            }
+          }}
         />
       </div>
       <div className="elestet-inset py-4">
@@ -797,10 +851,10 @@ export const ServiceRequestsPanel = ({
         </div>
       ) : (
         <div className="mt-4 overflow-x-auto">
-          {selectedRequestIds.length > 0 && canCreate && (
+          {selectedRequestIds.length > 0 && canCreate && !isArchiveTab && (
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2 text-sm">
               <span>Выбрано: {selectedRequestIds.length}</span>
-              <button type="button" disabled={saving} onClick={() => void removeRequests(selectedRequestIds)} className="rounded-xl bg-rose-50 px-3 py-1.5 text-rose-600 disabled:opacity-50">
+              <button type="button" disabled={saving} onClick={() => setArchiveConfirm(selectedRequestIds)} className="rounded-xl bg-rose-50 px-3 py-1.5 text-rose-600 disabled:opacity-50">
                 Удалить выбранные
               </button>
             </div>
@@ -809,7 +863,7 @@ export const ServiceRequestsPanel = ({
             <thead className="bg-slate-50 text-center text-[11px] uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">
-                  <input type="checkbox" aria-label="Выбрать все заявки" checked={visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").length > 0 && visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").every((request) => selectedRequestIds.includes(request.id))} onChange={(event) => setSelectedRequestIds(event.target.checked ? visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").map((request) => request.id) : [])} disabled={!canCreate} />
+                  {!isArchiveTab && <input type="checkbox" aria-label="Выбрать все заявки" checked={visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").length > 0 && visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").every((request) => selectedRequestIds.includes(request.id))} onChange={(event) => setSelectedRequestIds(event.target.checked ? visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").map((request) => request.id) : [])} disabled={!canCreate} />}
                 </th>
                 <th className="px-4 py-3">ID</th>
                 <th className="px-4 py-3">Номер заказа</th>
@@ -826,11 +880,11 @@ export const ServiceRequestsPanel = ({
                 return (
                   <tr
                     key={request.id}
-                    className="cursor-pointer hover:bg-slate-50/70"
-                    onClick={() => { void openEditor(request); }}
+                    className={isArchiveTab ? "" : "cursor-pointer hover:bg-slate-50/70"}
+                    onClick={() => { if (!isArchiveTab) void openEditor(request); }}
                   >
                     <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
-                      {canCreate && isApplicant && request.status !== "cancelled" && <input type="checkbox" aria-label={`Выбрать заявку R-${request.short_id}`} checked={selectedRequestIds.includes(request.id)} onChange={(event) => setSelectedRequestIds((current) => event.target.checked ? [...current, request.id] : current.filter((id) => id !== request.id))} />}
+                      {!isArchiveTab && canCreate && isApplicant && request.status !== "cancelled" && <input type="checkbox" aria-label={`Выбрать заявку R-${request.short_id}`} checked={selectedRequestIds.includes(request.id)} onChange={(event) => setSelectedRequestIds((current) => event.target.checked ? [...current, request.id] : current.filter((id) => id !== request.id))} />}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs font-bold text-black">
                       <span>
@@ -886,12 +940,22 @@ export const ServiceRequestsPanel = ({
                     </td>
                     <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
                       <div className="flex flex-wrap justify-center gap-1">
-                        {canCreate && isApplicant && request.status === "rejected" && (
+                        {isArchiveTab && canCreate && isApplicant && (
+                          <button
+                            type="button"
+                            disabled={restoringId === request.id}
+                            onClick={() => void restoreRequest(request)}
+                            className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            {restoringId === request.id ? "Восстановление…" : "Восстановить"}
+                          </button>
+                        )}
+                        {!isArchiveTab && canCreate && isApplicant && request.status === "rejected" && (
                           <button type="button" onClick={() => { setReassigning(request); setExecutor(null); setError(""); }} className="rounded-xl border px-2.5 py-1.5 text-xs">
                             Другой исполнитель
                           </button>
                         )}
-                        {canCreate &&
+                        {!isArchiveTab && canCreate &&
                           isApplicant &&
                           ["draft", "submitted", "accepted"].includes(
                             request.status,
@@ -912,8 +976,8 @@ export const ServiceRequestsPanel = ({
                               </svg>
                             </button>
                           )}
-                        {canCreate && isApplicant && request.status !== "cancelled" && (
-                          <button type="button" disabled={saving} onClick={() => void removeRequests([request.id])} className="rounded-xl p-1.5 text-slate-300 hover:bg-red-50 hover:text-red-400 disabled:opacity-50">
+                        {!isArchiveTab && canCreate && isApplicant && request.status !== "cancelled" && (
+                          <button type="button" disabled={saving} onClick={() => setArchiveConfirm([request.id])} className="rounded-xl p-1.5 text-slate-300 hover:bg-red-50 hover:text-red-400 disabled:opacity-50">
                             <svg
                               viewBox="0 0 24 24"
                               className="h-3.5 w-3.5"
@@ -925,7 +989,7 @@ export const ServiceRequestsPanel = ({
                             </svg>
                           </button>
                         )}
-                        {canCreate &&
+                        {!isArchiveTab && canCreate &&
                           isApplicant &&
                           request.status !== "draft" && (
                             <button
@@ -941,7 +1005,7 @@ export const ServiceRequestsPanel = ({
                               Копия
                             </button>
                           )}
-                        {canManage &&
+                        {!isArchiveTab && canManage &&
                           request.executor_account_id === accountId &&
                           request.status === "submitted" && (
                             <>
@@ -971,7 +1035,7 @@ export const ServiceRequestsPanel = ({
                               </button>
                             </>
                           )}
-                        {canAssign &&
+                        {!isArchiveTab && canAssign &&
                           !isApplicant &&
                           request.status === "accepted" && (
                             <select
@@ -999,7 +1063,7 @@ export const ServiceRequestsPanel = ({
                               ))}
                             </select>
                           )}
-                        {canStartWork &&
+                        {!isArchiveTab && canStartWork &&
                           !isApplicant &&
                           request.status === "accepted" &&
                           (request.work_started_at ? (
@@ -1029,6 +1093,46 @@ export const ServiceRequestsPanel = ({
         </div>
       )}
       </div>
+
+      {archiveConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => !isArchiving && setArchiveConfirm(null)}
+        >
+          <div
+            className="w-full max-w-sm overflow-hidden rounded-3xl bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="px-6 py-5">
+              <p className="font-semibold text-slate-800">
+                Переместить в архив?
+              </p>
+              <p className="mt-1 text-sm text-slate-500">
+                {archiveConfirm.length === 1
+                  ? `«${requests.find((request) => request.id === archiveConfirm[0])?.title || `Заявка R-${requests.find((request) => request.id === archiveConfirm[0])?.short_id ?? ""}`}» будет перемещена в архив. Все данные и история сохранятся. Вы сможете восстановить заявку из архива.`
+                  : `${archiveConfirm.length} ${archiveConfirm.length === 1 ? "заявка будет перемещена" : "заявок будет перемещено"} в архив. Все данные и история сохранятся. Вы сможете восстановить их из архива.`}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-6 py-4">
+              <button
+                type="button"
+                onClick={() => setArchiveConfirm(null)}
+                className="rounded-2xl border border-slate-200 px-4 py-2 text-sm text-slate-500 hover:bg-slate-50"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={() => void archiveRequests()}
+                disabled={isArchiving}
+                className="rounded-2xl bg-amber-500 px-4 py-2 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50"
+              >
+                {isArchiving ? "Архивирование…" : "В архив"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {reassigning && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-4">
         <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">

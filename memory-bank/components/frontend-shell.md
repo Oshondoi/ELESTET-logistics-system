@@ -38,7 +38,7 @@ FBS: `/fbs` — заказы «Новые»; статусы `/fbs/pending`, `/fb
 
 ## Request window — 23.12.2026
 
-- The fulfillment requests tab opens editor `RequestWindowVariants` at 99vw by 99vh. Creation is a separate first window. Rules: `memory-bank/components/intake-requests.md`, section «Окно заявки — 23.12.2026». The editor is on `origin/main` from `7e40744`. The live site was not rechecked after that push.
+- The fulfillment requests tab opens editor `RequestWindowVariants` at 99vw by 99vh. Creation is a separate first window. Rules: `memory-bank/components/intake-requests.md`, section «Окно заявки — 23.12.2026». Header, list icons and the order-number column are on `origin/main` from `26e61bf`. Shared draft editing, request archive and reopen repair are local and not yet on `origin/main`. The live site was not rechecked after that push.
 
 ## Request workflow update — 30.09.2026
 
@@ -72,6 +72,7 @@ Defines the application frame:
 - The App content wrapper owns outer padding and vertical scrolling.
 - Page roots should normally use layout gaps only, not duplicate `px-6/pt-*` and full-page `overflow-y-auto`.
 - `/tz-prompts` was aligned with Diary/Admin/Finance by removing its duplicate page padding and nested scroll.
+- 23.12.2026: the minimum height of an ordinary page is the visible page area. If the children are taller than the screen, the parent grows with them. The page slot uses `min-h-full flex-[1_0_auto]`. `flex-1` is not used here, because it locks the page to the screen. Home, finance, stickers, calendar and properties keep `min-h-0 flex-1`, because they scroll inside themselves. This rule is on `origin/main` from `691bcf8`.
 - С 11.11.2026 страница «Стикеры» сама без внешнего padding, чтобы лист доходил до постоянной прокрутки. Календарь и остальные страницы свои отступы сохраняют. Каркас вкладок и отступы: `memory-bank/components/elestet-design.md`.
 
 ## Why It Matters
