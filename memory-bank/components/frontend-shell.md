@@ -38,7 +38,7 @@ FBS: `/fbs` — заказы «Новые»; статусы `/fbs/pending`, `/fb
 
 ## Request window — 23.12.2026
 
-- The fulfillment requests tab opens editor `RequestWindowVariants` at 99vw by 99vh. Creation is a separate first window. Rules: `memory-bank/components/intake-requests.md`, section «Окно заявки — 23.12.2026». Header, list icons and the order-number column are on `origin/main` from `26e61bf`. Shared draft editing, request archive and reopen repair are local and not yet on `origin/main`. The live site was not rechecked after that push.
+- The fulfillment requests tab opens editor `RequestWindowVariants` at 99vw by 99vh. Creation is a separate first window. Rules: `memory-bank/components/intake-requests.md`, section «Окно заявки — 23.12.2026». Header, list icons and the order-number column are on `origin/main` from `26e61bf`. Shared draft editing, request archive and reopen repair are on `origin/main` from `4af2713`. The live site was not rechecked after that push.
 
 ## Request workflow update — 30.09.2026
 

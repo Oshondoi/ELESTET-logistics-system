@@ -5,7 +5,7 @@
 - Черновик заявки больше не проверяет `lease_device`. Патч `supabase/patch_request_draft_shared_edit.sql` применён к production. Аренда `service_request_invite_reserves` этим патчем не менялась.
 - Удаление заявки вызывает `remove_service_requests` и ставит `deleted_at`. Восстановление — `restore_service_requests`. Патч `supabase/patch_request_archive.sql` применён к production. Срока автоудаления нет.
 - `open_service_request_work_draft` при пустых магазинах черновика и непустых магазинах заявки записывает в черновик сохранённые магазины. Патч `supabase/patch_request_draft_reopen.sql` применён к production.
-- Frontend этих трёх решений: `src/components/fulfillment/ServiceRequestsPanel.tsx`, `src/services/requestService.ts`. На `origin/main` его ещё нет. Текущий опубликованный коммит окна и списка — `26e61bf`.
+- Frontend этих трёх решений: `src/components/fulfillment/ServiceRequestsPanel.tsx`, `src/services/requestService.ts`. Он лежит на `origin/main` с `4af2713`.
 - Правила экрана: `memory-bank/components/intake-requests.md`.
 
 ## Окно заявки и текущий коммит — 23.12.2026
