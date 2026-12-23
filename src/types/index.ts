@@ -1054,7 +1054,7 @@ export interface FulfillmentSupply {
 }
 
 export type ServiceRequestStatus =
-  "draft" | "submitted" | "accepted" | "rejected" | "cancelled";
+  "draft" | "submitted" | "accepted" | "rejected" | "cancelled" | "issued";
 export type RequestIntakeMode = "bulk" | "catalog" | "barcodes" | "boxes";
 export type RequestDeliveryMode = "pickup" | "self_delivery";
 
@@ -1076,6 +1076,13 @@ export interface ServiceRequestItemDraft {
   defect?: string;
   priority?: string;
   spec?: string;
+  source?: "catalog" | "new";
+  request_id?: string;
+  workshop_order_number?: string;
+  catalog_wb_article?: string;
+  catalog_seller_article?: string;
+  catalog_barcodes?: string[];
+  photos?: Array<{ mime: string; file_data: string }>;
 }
 
 export interface ServiceRequestStore {

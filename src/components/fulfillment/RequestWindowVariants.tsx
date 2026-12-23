@@ -27,6 +27,8 @@ type ItemLine = {
   priority: string;
   spec: string;
   comment: string;
+  source: string;
+  photoData: string;
 };
 
 const emptyLine = (): ItemLine => ({
@@ -44,6 +46,8 @@ const emptyLine = (): ItemLine => ({
   priority: "",
   spec: "",
   comment: "",
+  source: "",
+  photoData: "",
 });
 
 const TABLE_COLUMNS: { key: keyof ItemLine | "orderType"; label: string }[] = [
@@ -52,7 +56,7 @@ const TABLE_COLUMNS: { key: keyof ItemLine | "orderType"; label: string }[] = [
   { key: "subject", label: "предмет" },
   { key: "color", label: "цвет" },
   { key: "qty", label: "колво размера" },
-  { key: "orderType", label: "Тип" },
+  { key: "orderType", label: "Источник" },
   { key: "status", label: "статус заказа" },
   { key: "discrepancy", label: "расхождение шт/%" },
   { key: "defect", label: "брак шт/%" },
@@ -181,7 +185,9 @@ const parseLines = (value: string): ItemLine[] => {
         priority: String(item.priority ?? ""),
         spec: String(item.spec ?? ""),
         comment: String(item.notes ?? ""),
-      })).filter((line) => line.wbArticle || line.sellerArticle || line.subject || line.barcode || line.photo);
+        source: item.source === "new" ? "new" : item.source === "catalog" ? "catalog" : "",
+        photoData: String(item.photo ?? ""),
+      })).filter((line) => line.wbArticle || line.sellerArticle || line.subject || line.barcode || line.photo || line.source === "new");
     }
   } catch {
     // Старые строки черновика.
@@ -197,7 +203,9 @@ const groupProductRows = (storeDrafts: RequestStoreDraft[]): ProductRow[] => {
   const order: string[] = [];
   storeDrafts.forEach((draft) => {
     parseLines(draft.itemsText).forEach((line, index) => {
-      const identity = [line.wbArticle, line.sellerArticle, line.color].filter(Boolean).join("|");
+      const identity = line.source === "new"
+        ? `new|${line.sellerArticle}`
+        : [line.wbArticle, line.sellerArticle, line.color].filter(Boolean).join("|");
       const id = identity ? `${draft.storeId}:${identity}` : `${draft.storeId}:${index}`;
       const sizeRow = { spec: line.spec, barcode: line.barcode, size: line.size, qty: line.qty, discrepancy: line.discrepancy, rowKey: `${id}-${index}` };
       const existing = groups.get(id);
@@ -221,6 +229,8 @@ const groupProductRows = (storeDrafts: RequestStoreDraft[]): ProductRow[] => {
 export function RequestWindowVariants({
   title,
   requestId,
+  requestUuid,
+  workshopOrderNumber,
   storeDrafts,
   stores,
   saving,
@@ -233,6 +243,8 @@ export function RequestWindowVariants({
 }: {
   title: string;
   requestId: string;
+  requestUuid?: string;
+  workshopOrderNumber?: string;
   storeDrafts: RequestStoreDraft[];
   stores: Store[];
   saving: boolean;
@@ -289,8 +301,10 @@ export function RequestWindowVariants({
     return () => { cancelled = true; };
   }, [storeIdsKey]);
   const orderTypeLabel = (row: ProductRow) => {
+    if (row.line.source === "new") return "Новый";
+    if (row.line.source === "catalog") return "Каталог";
     if (!rowHasOrder(row) || !catalogReady) return "—";
-    return catalogHasOrder(catalogByStore[row.storeId] ?? emptyCatalog(), row) ? "Повторка" : "Новый";
+    return catalogHasOrder(catalogByStore[row.storeId] ?? emptyCatalog(), row) ? "Каталог" : "Новый";
   };
   useLayoutEffect(() => {
     if (!editingSpecId) return;
@@ -311,6 +325,7 @@ export function RequestWindowVariants({
     if (nextPad !== specScrollPad) setSpecScrollPad(nextPad);
   }, [editingSpecId, specDraft, specEditHeight, specEditNonce, specScrollPad]);
   const subjectLabel = (row: ProductRow) => {
+    if (row.line.source === "new") return row.line.subject || "—";
     const fromCatalog = catalogReady ? catalogSubject(catalogByStore[row.storeId] ?? emptyCatalog(), row) : "";
     return fromCatalog || row.line.subject || "—";
   };
@@ -331,7 +346,9 @@ export function RequestWindowVariants({
         ...draft,
         itemsText: JSON.stringify(items.map((item) => {
           const itemIdentity = [item.wb_article, item.article, item.color].map((value) => String(value ?? "").trim()).filter(Boolean).join("|");
-          const sameRow = (identity && itemIdentity === identity) || Boolean(item.barcode && barcodes.has(item.barcode));
+          const sameRow = row.line.source === "new"
+            ? item.source === "new" && (item.article ?? "").trim() === row.line.sellerArticle.trim()
+            : item.source !== "new" && ((identity && itemIdentity === identity) || Boolean(item.barcode && barcodes.has(item.barcode)));
           return sameRow ? { ...item, spec: text } : item;
         })),
       };
@@ -366,10 +383,14 @@ export function RequestWindowVariants({
         items = [];
       }
       const next = items.filter((item) => {
-        const itemIdentity = [item.wb_article, item.article, item.color].map((value) => String(value ?? "").trim()).filter(Boolean).join("|");
-        if (identity && itemIdentity === identity) return false;
-        if (item.barcode && barcodes.has(item.barcode)) return false;
-        return Boolean(item.barcode || item.name || item.article || item.wb_article || item.photo);
+        if (row.line.source === "new") {
+          if (item.source === "new" && (item.article ?? "").trim() === row.line.sellerArticle.trim()) return false;
+        } else {
+          const itemIdentity = [item.wb_article, item.article, item.color].map((value) => String(value ?? "").trim()).filter(Boolean).join("|");
+          if (item.source !== "new" && identity && itemIdentity === identity) return false;
+          if (item.source !== "new" && item.barcode && barcodes.has(item.barcode)) return false;
+        }
+        return Boolean(item.barcode || item.name || item.article || item.wb_article || item.photo || item.source === "new" || item.subject);
       });
       return { ...draft, itemsText: JSON.stringify(next) };
     }));
@@ -617,13 +638,15 @@ export function RequestWindowVariants({
         open={addOpen}
         stores={stores}
         storeDrafts={storeDrafts}
+        requestId={requestUuid}
+        workshopOrderNumber={workshopOrderNumber}
         onClose={() => setAddOpen(false)}
         onAdd={(storeId, items) => {
           const current = storeDrafts.find((draft) => draft.storeId === storeId);
           const previous = (() => {
             try {
               const parsed = JSON.parse(current?.itemsText ?? "[]") as ServiceRequestItemDraft[];
-              return Array.isArray(parsed) ? parsed.filter((item) => item.barcode || item.name || item.article || item.wb_article || item.photo) : [];
+              return Array.isArray(parsed) ? parsed.filter((item) => item.barcode || item.name || item.article || item.wb_article || item.photo || item.source === "new" || item.subject) : [];
             } catch {
               return [];
             }
@@ -632,7 +655,16 @@ export function RequestWindowVariants({
             storeId,
             deliveryMode: current?.deliveryMode ?? "pickup",
             intakeMode: "catalog",
-            itemsText: JSON.stringify([...previous, ...items]),
+            itemsText: JSON.stringify(items.reduce((rows, item) => {
+              if (item.source !== "new") return [...rows, item];
+              const sameSize = rows.findIndex((row) => row.source === "new" && (row.article ?? "").trim() === (item.article ?? "").trim() && (row.size ?? "").trim().toUpperCase() === (item.size ?? "").trim().toUpperCase());
+              if (sameSize >= 0) {
+                return rows.map((row, index) => index === sameSize ? { ...row, qty: (Number(row.qty) || 0) + (Number(item.qty) || 0) } : row);
+              }
+              const sameArticle = rows.find((row) => row.source === "new" && (row.article ?? "").trim() === (item.article ?? "").trim());
+              if (sameArticle) return [...rows, { ...item, photo: sameArticle.photo, photos: sameArticle.photos, subject: sameArticle.subject, color: sameArticle.color, spec: item.spec || sameArticle.spec }];
+              return [...rows, item];
+            }, previous)),
             supplies: current?.supplies ?? [],
           };
           onStoreDraftsChange(current

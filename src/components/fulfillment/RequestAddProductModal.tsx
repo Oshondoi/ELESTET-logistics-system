@@ -3,6 +3,7 @@ import { getStoreSelectorLabel } from "../../lib/storeDisplay";
 import { fetchProducts } from "../../services/productService";
 import { kizPhotoUrl, kizProductMatches, kizSizeRows } from "../../services/kizLinkService";
 import type { Product, ServiceRequestItemDraft, Store } from "../../types";
+import { InfoMark } from "../ui/InfoMark";
 import { PhotoThumb } from "../ui/PhotoThumb";
 import type { RequestStoreDraft } from "./RequestWindowVariants";
 
@@ -19,12 +20,16 @@ export function RequestAddProductModal({
   open,
   stores,
   storeDrafts,
+  requestId,
+  workshopOrderNumber,
   onClose,
   onAdd,
 }: {
   open: boolean;
   stores: Store[];
   storeDrafts: RequestStoreDraft[];
+  requestId?: string;
+  workshopOrderNumber?: string;
   onClose: () => void;
   onAdd: (storeId: string, items: ServiceRequestItemDraft[]) => void;
 }) {
@@ -40,6 +45,13 @@ export function RequestAddProductModal({
   const [storeOpen, setStoreOpen] = useState(false);
   const [storeQuery, setStoreQuery] = useState("");
   const storeBox = useRef<HTMLDivElement>(null);
+  const [newSubject, setNewSubject] = useState("");
+  const [newColor, setNewColor] = useState("");
+  const [newArticle, setNewArticle] = useState("");
+  const [newSpec, setNewSpec] = useState("");
+  const [newSizes, setNewSizes] = useState<Array<{ size: string; qty: string }>>([{ size: "", qty: "1" }]);
+  const [newPhotos, setNewPhotos] = useState<Array<{ mime: string; file_data: string; url: string }>>([]);
+  const [newError, setNewError] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -51,6 +63,13 @@ export function RequestAddProductModal({
     setLoadError("");
     setStoreOpen(false);
     setStoreQuery("");
+    setNewSubject("");
+    setNewColor("");
+    setNewArticle("");
+    setNewSpec("");
+    setNewSizes([{ size: "", qty: "1" }]);
+    setNewPhotos([]);
+    setNewError("");
   }, [open]);
 
   useEffect(() => {
@@ -114,6 +133,7 @@ export function RequestAddProductModal({
         if (barcode && existing.has(barcode)) return;
         const amount = Math.max(0, Number.parseInt(qty[row.rowKey] ?? "1", 10) || 0);
         if (!amount) return;
+        const catalogBarcodes = kizSizeRows(product).map((size) => size.barcode).filter((value) => value && value !== "—");
         items.push({
           barcode,
           name: product.name ?? "",
@@ -124,6 +144,12 @@ export function RequestAddProductModal({
           qty: amount,
           photo: kizPhotoUrl(product.photos) ?? "",
           wb_article: String(product.nm_id),
+          source: "catalog",
+          request_id: requestId,
+          workshop_order_number: workshopOrderNumber || undefined,
+          catalog_wb_article: String(product.nm_id),
+          catalog_seller_article: product.vendor_code ?? "",
+          catalog_barcodes: catalogBarcodes,
         });
         if (barcode) existing.add(barcode);
       });
@@ -149,13 +175,133 @@ export function RequestAddProductModal({
     );
   }
 
+  const readPhoto = (file: File) => new Promise<{ mime: string; file_data: string; url: string }>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result ?? "");
+      const image = new Image();
+      image.onload = () => {
+        if (image.width > 3072 || image.height > 1920) {
+          reject(new Error("Фото больше 3072 × 1920. Выберите файл меньшего размера."));
+          return;
+        }
+        const comma = url.indexOf(",");
+        resolve({ mime: file.type || "image/jpeg", file_data: comma >= 0 ? url.slice(comma + 1) : url, url });
+      };
+      image.onerror = () => reject(new Error("Не удалось прочитать фото."));
+      image.src = url;
+    };
+    reader.onerror = () => reject(new Error("Не удалось прочитать фото."));
+    reader.readAsDataURL(file);
+  });
+
+  const saveNewProduct = () => {
+    const subject = newSubject.trim();
+    const color = newColor.trim();
+    const article = newArticle.trim();
+    const sizes = newSizes.map((row) => ({ size: row.size.trim().toUpperCase(), qty: Number.parseInt(row.qty, 10) || 0 }));
+    if (!storeId) { setNewError("Выберите магазин"); return; }
+    if (!subject) { setNewError("Укажите предмет"); return; }
+    if (!color) { setNewError("Укажите цвет"); return; }
+    if (!article) { setNewError("Укажите артикул заказа"); return; }
+    if (sizes.some((row) => !row.size || row.qty < 1)) { setNewError("Укажите размер и количество больше нуля"); return; }
+    if (new Set(sizes.map((row) => row.size)).size !== sizes.length) { setNewError("Один размер нельзя указать дважды"); return; }
+    const existing = storeDrafts
+      .filter((draft) => draft.storeId === storeId)
+      .flatMap((draft) => readItems(draft.itemsText))
+      .filter((item) => item.source === "new" && (item.article ?? "").trim() === article);
+    if (existing.length && !window.confirm("Такой товар уже есть. Количество прибавится. Продолжить?")) return;
+    const firstPhoto = newPhotos[0];
+    const items: ServiceRequestItemDraft[] = sizes.map((row) => ({
+      barcode: "",
+      name: subject,
+      article,
+      subject,
+      color,
+      size: row.size,
+      qty: row.qty,
+      spec: newSpec,
+      source: "new",
+      request_id: requestId,
+      workshop_order_number: workshopOrderNumber || undefined,
+      photo: firstPhoto?.url ?? "",
+      photos: newPhotos.map((photo) => ({ mime: photo.mime, file_data: photo.file_data })),
+    }));
+    onAdd(storeId, items);
+    onClose();
+  };
+
   if (step === "new") {
     return (
-      <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => setStep("choice")}>
-        <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/40" onMouseDown={() => setStep("choice")}>
+        <div className="flex h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4">
             <p className="text-base font-semibold text-slate-800">Новый товар</p>
             <button type="button" onClick={() => setStep("choice")} className="elestet-btn">Закрыть</button>
+          </div>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
+            {newError && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{newError}</p>}
+            <div className="grid grid-cols-2 gap-4">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Магазин
+                <select value={storeId} onChange={(event) => setStoreId(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                  {availableStores.map((store) => <option key={store.id} value={store.id}>{getStoreSelectorLabel(store)}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Предмет
+                <input value={newSubject} onChange={(event) => setNewSubject(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+              </label>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Цвет
+                <input value={newColor} onChange={(event) => setNewColor(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+              </label>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <span className="inline-flex items-center gap-1">Артикул заказа
+                  <InfoMark active>Это не артикул продавца или WB</InfoMark>
+                </span>
+                <input value={newArticle} onChange={(event) => setNewArticle(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+              </label>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Фото</p>
+              <input type="file" accept="image/*" multiple className="mt-1 block text-sm" onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                void Promise.all(files.map(readPhoto)).then((rows) => setNewPhotos((current) => [...current, ...rows])).catch((error: Error) => setNewError(error.message));
+              }} />
+              <div className="mt-2 flex flex-wrap gap-2">
+                {newPhotos.map((photo, index) => (
+                  <div key={`${photo.file_data.slice(0, 12)}-${index}`} className="flex items-center gap-1 rounded-xl border border-slate-200 p-1">
+                    <img src={photo.url} alt="" className="h-9 w-9 rounded-lg object-cover" />
+                    <button type="button" className="elestet-btn" disabled={index === 0} onClick={() => setNewPhotos((current) => {
+                      const next = [...current];
+                      [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                      return next;
+                    })}>Влево</button>
+                    <button type="button" className="elestet-btn" disabled={index === newPhotos.length - 1} onClick={() => setNewPhotos((current) => {
+                      const next = [...current];
+                      [next[index + 1], next[index]] = [next[index], next[index + 1]];
+                      return next;
+                    })}>Вправо</button>
+                    <button type="button" className="elestet-btn" onClick={() => setNewPhotos((current) => current.filter((_, photoIndex) => photoIndex !== index))}>Удалить</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-2">
+              {newSizes.map((row, index) => (
+                <div key={index} className="flex gap-2">
+                  <input value={row.size} onChange={(event) => setNewSizes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, size: event.target.value.toUpperCase() } : item))} placeholder="Размер" className="w-40 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                  <input value={row.qty} onChange={(event) => setNewSizes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qty: event.target.value.replace(/\D/g, "") } : item))} placeholder="Кол-во" className="w-28 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+                </div>
+              ))}
+              <button type="button" className="elestet-btn" onClick={() => setNewSizes((current) => [...current, { size: "", qty: "1" }])}>+ размер</button>
+            </div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Техническое задание
+              <textarea value={newSpec} onChange={(event) => setNewSpec(event.target.value)} className="mt-1 min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+          </div>
+          <div className="flex shrink-0 justify-end gap-3 border-t border-slate-200 px-6 py-3">
+            <button type="button" onClick={() => setStep("choice")} className="elestet-btn">Отмена</button>
+            <button type="button" onClick={saveNewProduct} className="elestet-btn elestet-btn-primary">Добавить</button>
           </div>
         </div>
       </div>

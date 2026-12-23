@@ -58,7 +58,7 @@ export function RequestExecutorSelect({ value, onChange, accountId, selfAccount 
   const showFormList = open && (listRows.length > 0 || loading || Boolean(error) || Boolean(query.trim()))
   const fieldClass = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-emerald-400 disabled:bg-slate-50'
   return <div ref={root} className={form ? 'flex h-full min-h-0 flex-col' : 'relative text-sm'} onKeyDown={event => { if (event.key === 'Escape') { setOpen(false); if (form) setQuery(''); event.stopPropagation() } }}>
-    <label id={id} className={form ? 'block text-xs font-semibold uppercase tracking-wide text-slate-500' : undefined}>Получатель</label>
+    <label id={id} className={form ? 'block text-xs font-semibold uppercase tracking-wide text-slate-500' : 'block text-xs font-medium text-slate-500'}>Получатель</label>
     {form ? (
       <input
         aria-labelledby={id}
@@ -71,8 +71,9 @@ export function RequestExecutorSelect({ value, onChange, accountId, selfAccount 
         className={fieldClass}
       />
     ) : (
-      <button type="button" aria-labelledby={id} aria-expanded={open} disabled={disabled} onClick={() => setOpen(current => !current)} className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left disabled:opacity-50">
-        <span>{value ? label(value) : 'Выберите получателя'}</span><span aria-hidden="true">⌄</span>
+      <button type="button" aria-labelledby={id} aria-expanded={open} disabled={disabled} onClick={() => setOpen(current => !current)} className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100 disabled:opacity-50">
+        <span className={value ? undefined : 'text-slate-400'}>{value ? label(value) : 'Выберите получателя'}</span>
+        <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400"><path d="M5 7.5 10 12.5 15 7.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
     )}
     {(form ? showFormList : open) && <div className={form ? 'mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-200 bg-white' : 'absolute z-20 mt-1 w-full rounded-xl border bg-white p-2 shadow-xl'}>

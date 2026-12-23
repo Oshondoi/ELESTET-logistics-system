@@ -45,28 +45,6 @@ export const fetchServiceRequests = async (
   }));
 };
 
-export interface ServiceRequestVersion {
-  id: string;
-  version: number;
-  event_type: "submitted" | "corrected" | "accepted" | "rejected" | "cancelled";
-  snapshot: {
-    request?: Record<string, unknown>;
-    stores?: Array<{ id: string; payload?: {
-      items?: ServiceRequestItemDraft[];
-      supplies?: RequestSupplyDraft[];
-    } }>;
-  };
-  confirmed_at: string;
-}
-
-export const fetchServiceRequestVersions = async (requestId: string): Promise<ServiceRequestVersion[]> => {
-  const { data, error } = await client().from("service_request_versions")
-    .select("id,version,event_type,snapshot,confirmed_at")
-    .eq("request_id", requestId).order("version", { ascending: false });
-  throwRpc(error);
-  return (data ?? []) as ServiceRequestVersion[];
-};
-
 export const createServiceRequestDraft = async (
   accountId: string,
   executorAccountId?: string | null,
@@ -473,6 +451,53 @@ export const saveServiceRequestWorkDraft = async (
   return data as { ok: boolean };
 };
 
+export type RequestNewProductDraftRow = {
+  store_id: string;
+  order_article: string;
+  workshop_order_number?: string | null;
+  subject: string;
+  color: string;
+  spec: string;
+  sizes: Array<{ size: string; qty: number }>;
+  photos: Array<{ sort_order: number; is_first: boolean; mime: string; file_data: string }>;
+};
+
+export const seedRequestNewProductDraft = async (requestId: string) => {
+  const { error } = await client().rpc("seed_request_new_product_draft", { p_request_id: requestId });
+  throwRpc(error);
+};
+
+export const replaceRequestNewProductDraft = async (requestId: string, deviceId: string, rows: RequestNewProductDraftRow[]) => {
+  const { error } = await client().rpc("replace_request_new_product_draft", { p_request_id: requestId, p_device_id: deviceId, p_rows: rows });
+  throwRpc(error);
+};
+
+export const isMissingRequestNewProductRpc = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /could not find the function|schema cache/i.test(message)
+    || /service_request_new_product/i.test(message)
+    || /commit_service_request_editor|replace_request_new_product_draft|seed_request_new_product_draft|discard_request_new_product_draft/i.test(message);
+};
+
+export const commitServiceRequestEditor = async (requestId: string, deviceId: string) => {
+  const { error } = await client().rpc("commit_service_request_editor", { p_request_id: requestId, p_device_id: deviceId });
+  throwRpc(error);
+};
+
+export const discardRequestNewProductDraft = async (requestId: string) => {
+  const { error } = await client().rpc("discard_request_new_product_draft", { p_request_id: requestId });
+  throwRpc(error);
+};
+
+export const fetchRequestNewProductDrafts = async (requestId: string) => {
+  const { data, error } = await client()
+    .from("service_request_new_product_drafts")
+    .select("id,store_id,order_article,workshop_order_number,subject,color,spec,sizes:service_request_new_product_draft_sizes(size,qty),photos:service_request_new_product_draft_photos(sort_order,is_first,mime,file_data)")
+    .eq("request_id", requestId);
+  throwRpc(error);
+  return data ?? [];
+};
+
 export const submitServiceRequest = async (requestId: string) => {
   const { data, error } = await client().rpc("submit_service_request", {
     p_request_id: requestId,
@@ -570,37 +595,6 @@ export const fetchRequestStoreRows = async (
     .order("position");
   if (error) throw error;
   return (data ?? []) as ServiceRequestStore[];
-};
-
-export interface RequestBatchSummary {
-  id: string;
-  short_id: number | null;
-  name: string;
-  status: string;
-  current_stage: string;
-  request_acceptance_status: string;
-  documents: Array<{
-    id: string;
-    kind: "acceptance_act" | "invoice";
-    revision: number;
-    status: string;
-    issued_at: string | null;
-  }>;
-}
-
-export const fetchRequestBatchSummaries = async (
-  batchIds: string[],
-): Promise<RequestBatchSummary[]> => {
-  if (batchIds.length === 0) return [];
-  const { data, error } = await client()
-    .from("fulfillment_batches")
-    .select(
-      "id,short_id,name,status,current_stage,request_acceptance_status,documents:fulfillment_batch_documents(id,kind,revision,status,issued_at)",
-    )
-    .in("id", batchIds)
-    .is("deleted_at", null);
-  if (error) throw error;
-  return (data ?? []) as RequestBatchSummary[];
 };
 
 export const createServiceRequestInvite = async (

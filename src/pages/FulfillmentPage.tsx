@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   fulfillmentBatchHref,
@@ -152,7 +152,6 @@ import {
   fetchCarriers,
   isFboDestinationWarehouse,
 } from "../services/directoriesService";
-import { Card } from "../components/ui/Card";
 import { ChromeTabs } from "../components/ui/ChromeTabs";
 import { InvoicePhotoCell } from "../components/ui/InvoicePhotoCell";
 import { createStoreInSupabase } from "../services/storeService";
@@ -21939,7 +21938,7 @@ export const FulfillmentPage = ({
     selectedEmptyBatchExportSupplies.length === 0;
 
   return (
-    <div className="space-y-4">
+    <div className={workspaceTab === "workshop" ? "space-y-4" : undefined}>
       <div className="relative -mx-2 -mt-2 sm:-mx-3 sm:-mt-3 lg:-mx-4 lg:-mt-4">
         <div className="elestet-main-tabs">
           <ChromeTabs
@@ -21964,6 +21963,7 @@ export const FulfillmentPage = ({
         <PhoneBoxCamera onClose={() => setPhoneCameraOpen(false)} />
       ) : null}
       {workspaceTab === "requests" ? (
+        <div className="-mx-2 -mb-2 bg-white sm:-mx-3 sm:-mb-3 lg:-mx-4 lg:-mb-4">
         <ServiceRequestsPanel
           accountId={accountId}
           accountShortId={accountShortId}
@@ -21980,6 +21980,7 @@ export const FulfillmentPage = ({
           onStoreCreated={onStoreCreated}
           onBatchesChanged={() => void load()}
         />
+        </div>
       ) : (
         <>
           {/* Модалки */}
@@ -22686,9 +22687,10 @@ export const FulfillmentPage = ({
               }}
             />
           ) : (
+          <div className="-mx-2 -mb-2 bg-white sm:-mx-3 sm:-mb-3 lg:-mx-4 lg:-mb-4">
           <>
           {/* Header */}
-          <div className="elestet-main-header !mt-0">
+          <div className="elestet-main-header">
             <div className="elestet-search min-w-[240px] flex-1">
               <input
                 type="text"
@@ -22720,26 +22722,26 @@ export const FulfillmentPage = ({
               </span>
             )}
             {partnerBatchesFull.length > 0 && (
-              <div className="flex gap-1.5">
+              <div className="flex gap-2">
                 {(["all", "mine", "outsource"] as const).map((o) => (
                   <button
                     key={o}
                     type="button"
                     onClick={() => setFilterOwner(o)}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${filterOwner === o ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                    className={filterOwner === o ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
                   >
                     {o === "mine" ? "Мои" : o === "all" ? "Все" : "Аутсорс"}
                   </button>
                 ))}
               </div>
             )}
-            <div className="flex gap-1.5">
+            <div className="flex gap-2">
               {(["all", "active", "done", "cancelled"] as const).map((s) => (
                 <button
                   key={s}
                   type="button"
                   onClick={() => setFilterStatus(s)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${!isArchiveTab && filterStatus === s ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                  className={!isArchiveTab && filterStatus === s ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
                 >
                   {s === "all" ? "Все" : STATUS_LABELS[s]}
                 </button>
@@ -22747,48 +22749,47 @@ export const FulfillmentPage = ({
               <button
                 type="button"
                 onClick={() => void handleSelectArchiveTab()}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${isArchiveTab ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                className={isArchiveTab ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
               >
                 Архив
               </button>
             </div>
-            <div className="ml-auto flex gap-2">
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="elestet-btn elestet-btn-compact"
-                  aria-label="Настройки"
-                  title="Настройки"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
-                </button>
-              )}
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(true)}
-                  className="elestet-btn elestet-btn-primary"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                  Создать партию
-                </button>
-              )}
-            </div>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="elestet-btn elestet-btn-compact"
+                aria-label="Настройки"
+                title="Настройки"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+              </button>
+            )}
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="elestet-btn elestet-btn-primary"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                Создать партию
+              </button>
+            )}
           </div>
 
+          <div className="elestet-inset py-4">
           {loadError && (
-            <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600">
+            <div className="mb-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600">
               {loadError}
             </div>
           )}
 
-          <Card className="elestet-inset !mt-0 overflow-hidden rounded-3xl p-0">
+          <div className="overflow-x-auto">
             {isLoading ? (
               <div className="flex items-center justify-center py-16 text-sm text-slate-400">
                 Загрузка…
@@ -22801,17 +22802,17 @@ export const FulfillmentPage = ({
                   </p>
                 </div>
               ) : (
-                <table className="w-full text-sm">
+                <table className="w-full text-center text-sm">
                   <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="w-8 px-3 py-3" />
-                      <th className="px-4 py-3 text-left">ID</th>
-                      <th className="px-4 py-3 text-left">Партия</th>
-                      <th className="px-4 py-3 text-left">Магазин</th>
-                      <th className="px-4 py-3 text-left">Этап</th>
-                      <th className="px-4 py-3 text-left">Статус</th>
-                      <th className="px-4 py-3 text-left">Создана</th>
-                      <th className="px-4 py-3 text-right" />
+                      <th className="px-4 py-3 text-center">ID</th>
+                      <th className="px-4 py-3 text-center">Партия</th>
+                      <th className="px-4 py-3 text-center">Магазин</th>
+                      <th className="px-4 py-3 text-center">Этап</th>
+                      <th className="px-4 py-3 text-center">Статус</th>
+                      <th className="px-4 py-3 text-center">Создана</th>
+                      <th className="px-4 py-3 text-center" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -22886,7 +22887,7 @@ export const FulfillmentPage = ({
                             className="px-4 py-3 text-xs font-mono font-bold text-black"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center justify-center gap-1.5">
                               <div className="flex flex-col leading-tight">
                                 {info?.owner_short_id != null && (
                                   <span className="text-[10px] font-bold text-black">
@@ -23157,7 +23158,7 @@ export const FulfillmentPage = ({
                             )}
                           </td>
                           <td
-                            className="px-3 py-3 text-right"
+                            className="px-3 py-3 text-center"
                             onClick={(e) => e.stopPropagation()}
                           >
                             {isOpening && (
@@ -23215,7 +23216,7 @@ export const FulfillmentPage = ({
             ) : (
               <>
                 {filterOwner !== "all" && filteredBatches.length > 0 && (
-                  <table className="w-full text-sm">
+                  <table className="w-full text-center text-sm">
                     <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       <tr>
                         <th className="w-8 px-3 py-3">
@@ -23253,13 +23254,13 @@ export const FulfillmentPage = ({
                             }}
                           />
                         </th>
-                        <th className="px-4 py-3 text-left">ID</th>
-                        <th className="px-4 py-3 text-left">Партия</th>
-                        <th className="px-4 py-3 text-left">Магазин</th>
-                        <th className="px-4 py-3 text-left">Этап</th>
-                        <th className="px-4 py-3 text-left">Статус</th>
-                        <th className="px-4 py-3 text-left">Создана</th>
-                        <th className="px-4 py-3 text-right">
+                        <th className="px-4 py-3 text-center">ID</th>
+                        <th className="px-4 py-3 text-center">Партия</th>
+                        <th className="px-4 py-3 text-center">Магазин</th>
+                        <th className="px-4 py-3 text-center">Этап</th>
+                        <th className="px-4 py-3 text-center">Статус</th>
+                        <th className="px-4 py-3 text-center">Создана</th>
+                        <th className="px-4 py-3 text-center">
                           <button
                             type="button"
                             title="Переместить выбранные в архив"
@@ -23337,7 +23338,7 @@ export const FulfillmentPage = ({
                               className="px-4 py-3 text-xs font-mono font-bold text-black"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center justify-center gap-1.5">
                                 <div className="flex flex-col leading-tight">
                                   {(b.customer_company_short_id ??
                                     accountShortId) != null && (
@@ -23416,7 +23417,7 @@ export const FulfillmentPage = ({
                               </div>
                             </td>
                             <td className="px-4 py-3">
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center justify-center gap-2">
                                 <p className="font-medium text-slate-800">
                                   {b.name}
                                 </p>
@@ -23705,7 +23706,7 @@ export const FulfillmentPage = ({
                               )}
                             </td>
                             <td
-                              className="px-3 py-3 text-right"
+                              className="px-3 py-3 text-center"
                               onClick={(e) => e.stopPropagation()}
                             >
                               {isArchived ? (
@@ -23720,7 +23721,7 @@ export const FulfillmentPage = ({
                                     : "Восстановить"}
                                 </button>
                               ) : canManage ? (
-                                <div className="flex items-center justify-end gap-1">
+                                <div className="flex items-center justify-center gap-1">
                                   <button
                                     type="button"
                                     title="Распечатать QR всех коробов партии"
@@ -23926,7 +23927,7 @@ export const FulfillmentPage = ({
                     );
                     if (!allItems.length) return null;
                     return (
-                      <table className="w-full text-sm">
+                      <table className="w-full text-center text-sm">
                         <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                           <tr>
                             <th className="w-8 px-3 py-3">
@@ -23948,13 +23949,13 @@ export const FulfillmentPage = ({
                                 }}
                               />
                             </th>
-                            <th className="px-4 py-3 text-left">ID</th>
-                            <th className="px-4 py-3 text-left">Партия</th>
-                            <th className="px-4 py-3 text-left">Магазин</th>
-                            <th className="px-4 py-3 text-left">Этап</th>
-                            <th className="px-4 py-3 text-left">Статус</th>
-                            <th className="px-4 py-3 text-left">Создана</th>
-                            <th className="px-4 py-3 text-right">
+                            <th className="px-4 py-3 text-center">ID</th>
+                            <th className="px-4 py-3 text-center">Партия</th>
+                            <th className="px-4 py-3 text-center">Магазин</th>
+                            <th className="px-4 py-3 text-center">Этап</th>
+                            <th className="px-4 py-3 text-center">Статус</th>
+                            <th className="px-4 py-3 text-center">Создана</th>
+                            <th className="px-4 py-3 text-center">
                               <button
                                 type="button"
                                 title="Переместить выбранные в архив"
@@ -24062,7 +24063,7 @@ export const FulfillmentPage = ({
                                       className="px-4 py-3 text-xs font-mono font-bold text-black"
                                       onClick={(e) => e.stopPropagation()}
                                     >
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex items-center justify-center gap-1.5">
                                         <div className="flex flex-col leading-tight">
                                           {info?.owner_short_id != null && (
                                             <span className="text-[10px] font-bold text-black">
@@ -24371,7 +24372,7 @@ export const FulfillmentPage = ({
                                       })}
                                     </td>
                                     <td
-                                      className="px-3 py-3 text-right"
+                                      className="px-3 py-3 text-center"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       {isOpening && (
@@ -24452,7 +24453,7 @@ export const FulfillmentPage = ({
                                     className="px-4 py-3 text-xs font-mono font-bold text-black"
                                     onClick={(e) => e.stopPropagation()}
                                   >
-                                    <div className="flex items-center gap-1.5">
+                                    <div className="flex items-center justify-center gap-1.5">
                                       <div className="flex flex-col leading-tight">
                                         {(b.customer_company_short_id ??
                                           accountShortId) != null && (
@@ -24544,7 +24545,7 @@ export const FulfillmentPage = ({
                                     </div>
                                   </td>
                                   <td className="px-4 py-3">
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex items-center justify-center gap-2">
                                       <p className="font-medium text-slate-800">
                                         {b.name}
                                       </p>
@@ -24862,7 +24863,7 @@ export const FulfillmentPage = ({
                                     )}
                                   </td>
                                   <td
-                                    className="px-3 py-3 text-right"
+                                    className="px-3 py-3 text-center"
                                     onClick={(e) => e.stopPropagation()}
                                   >
                                     {isArchived ? (
@@ -24877,7 +24878,7 @@ export const FulfillmentPage = ({
                                           : "Восстановить"}
                                       </button>
                                     ) : canManage ? (
-                                      <div className="flex items-center justify-end gap-1">
+                                      <div className="flex items-center justify-center gap-1">
                                         <button
                                           type="button"
                                           title="Распечатать QR всех коробов партии"
@@ -25080,8 +25081,10 @@ export const FulfillmentPage = ({
                   })()}
               </>
             )}
-          </Card>
+          </div>
+          </div>
           </>
+          </div>
           )}
         </>
       )}
