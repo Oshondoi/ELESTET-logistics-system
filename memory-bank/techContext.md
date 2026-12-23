@@ -1,5 +1,14 @@
 # Tech Context
 
+## Входящая заявка и номер R — 23.12.2026
+
+- `service_requests.service_type`: `production`, `fulfillment`, `transport`. Патч `supabase/patch_request_service_type.sql` применён к production.
+- Номер `R` выдаёт `next_account_number(account_id, 'request')`. Сущность `request` добавлена в `account_number_counters`. Уникальность `(applicant_account_id, short_id)`. Глобальный `service_request_short_id_seq` номер больше не выдаёт.
+- `supabase/patch_request_incoming_accept.sql` применён к production. Сняты `responsible_user_id`, `work_started_at`, `assign_service_request_responsible`, `start_service_request_work`, права `request_assign` и `request_start_work`. Принятие с планом: `accept_service_request_with_plan(uuid, date, date)`. План пишется в `workshop_occupancies` только для `production` и только когда заданы обе даты. Факт пустой.
+- `supabase/patch_self_order_store_reuse.sql` применён к production. `accept_service_request_impl` для самозаказа ставит исполнительским магазином исходный магазин заявителя. Чужую заявку по-прежнему копирует. Физическое удаление магазина запрещено триггером `prevent_store_physical_delete`.
+- Экран: `src/components/fulfillment/ServiceRequestsPanel.tsx`, `src/components/fulfillment/RequestWindowVariants.tsx`, `src/services/requestService.ts`. Этот экран локальный и на `origin/main` ещё не лежит.
+- Правила: `memory-bank/components/intake-requests.md`, раздел «Входящая заявка, тип услуги и номер компании».
+
 ## Черновик заявки, архив и текущий код — 23.12.2026
 
 - Черновик заявки больше не проверяет `lease_device`. Патч `supabase/patch_request_draft_shared_edit.sql` применён к production. Аренда `service_request_invite_reserves` этим патчем не менялась.
@@ -332,6 +341,7 @@ const https = require('https')
 | Пользователь | `profiles` | `U1`, `U2`, ... | `profiles.short_id` |
 | Компания (аккаунт) | `accounts` | `C-1`, `C-2`, ... | `accounts.short_id` |
 | Партия (фулфилмент) | `fulfillment_batches` | `P-1`, `P-2`, ... | `fulfillment_batches.short_id` |
+| Заявка | `service_requests` | `R-1`, `R-2`, ... | `service_requests.short_id`, уникален внутри `applicant_account_id` |
 
 **Правило:** На фронте всегда показывать `short_id` с префиксом, никогда UUID. UUID — только для внутренней логики (запросы к БД, foreign keys).
 

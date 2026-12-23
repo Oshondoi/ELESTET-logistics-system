@@ -7,7 +7,7 @@ export type TrackedRequest = {
 export type TrackedItem = { barcode: string; name: string; article: string; size: string; color: string;
   declared: number | null; received: number | null; defect: number | null; otk: number | null; marked: number | null; packed: number | null }
 export type TrackingDetail = TrackedRequest & {
-  synced_at: string; work_started_at: string | null; history_allowed: boolean; documents_allowed: boolean;
+  synced_at: string; history_allowed: boolean; documents_allowed: boolean;
   batches: Array<{ id: string; short_id: number; owner_short_id: number; name: string; store_name: string; status: string; acceptance_status: string;
     stages: Array<{ id: string; order_index: number; company_short_id: number; company_name: string; step: string; status: string;
       activated_at: string | null; completed_at: string | null; confirmed_at: string | null; items: TrackedItem[] }>;

@@ -8,13 +8,14 @@ import type {
 } from "../../types";
 import {
   acceptServiceRequest,
-  assignServiceRequestResponsible,
   claimServiceRequestInvite,
   copyServiceRequest,
   createServiceRequestDraft,
   createServiceRequestFromForm,
   saveServiceRequestDraft,
   setServiceRequestOrderNumber,
+  setServiceRequestServiceType,
+  serviceTypeLabel,
   createServiceRequestInvite,
   getRequestDraftDeviceId,
   heartbeatServiceRequestWorkDraft,
@@ -26,7 +27,6 @@ import {
   removeServiceRequests,
   restoreServiceRequests,
   saveServiceRequestWorkDraft,
-  startServiceRequestWork,
   submitServiceRequest,
   seedRequestNewProductDraft,
   replaceRequestNewProductDraft,
@@ -42,10 +42,6 @@ import { ChromeTabs } from "../ui/ChromeTabs";
 import { RequestExecutorSelect } from "./RequestExecutorSelect";
 import { RequestWindowVariants } from "./RequestWindowVariants";
 import { reassignRejectedServiceRequest } from "../../services/requestService";
-import {
-  fetchOtkPerformers,
-  type OtkPerformer,
-} from "../../services/fulfillmentService";
 
 interface Props {
   accountId: string;
@@ -56,8 +52,6 @@ interface Props {
   userName: string;
   canCreate: boolean;
   canManage: boolean;
-  canAssign?: boolean;
-  canStartWork?: boolean;
   canCreateLink: boolean;
   clientMode?: boolean;
   onStoreCreated?: (store: Store) => void;
@@ -156,8 +150,6 @@ export const ServiceRequestsPanel = ({
   userName,
   canCreate,
   canManage,
-  canAssign = false,
-  canStartWork = false,
   canCreateLink,
   clientMode = false,
   onBatchesChanged,
@@ -172,6 +164,7 @@ export const ServiceRequestsPanel = ({
   const [creating, setCreating] = useState(false);
   const [naming, setNaming] = useState(false);
   const [orderNumber, setOrderNumber] = useState("");
+  const [serviceType, setServiceType] = useState<"" | "production" | "fulfillment" | "transport">("");
   const [orderNumberRequired, setOrderNumberRequired] = useState(false);
   const [requestSettingsOpen, setRequestSettingsOpen] = useState(false);
   const [reassigning, setReassigning] = useState<ServiceRequest | null>(null);
@@ -179,6 +172,13 @@ export const ServiceRequestsPanel = ({
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
   const [requestFilter, setRequestFilter] = useState<"active" | "cancelled" | "archived">("active");
   const [archiveConfirm, setArchiveConfirm] = useState<string[] | null>(null);
+  const [copyConfirmId, setCopyConfirmId] = useState<string | null>(null);
+  const [windowMode, setWindowMode] = useState<"outgoing" | "incoming">("outgoing");
+  const [acceptAsk, setAcceptAsk] = useState(false);
+  const [planStart, setPlanStart] = useState("");
+  const [planEnd, setPlanEnd] = useState("");
+  const [rejectAsk, setRejectAsk] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
   const [isArchiving, setIsArchiving] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [directionFilter, setDirectionFilter] = useState<"all" | "incoming" | "outgoing">("all");
@@ -195,7 +195,6 @@ export const ServiceRequestsPanel = ({
   const [inviteUrl, setInviteUrl] = useState("");
   const [inviteCopied, setInviteCopied] = useState(false);
   const [closeAsk, setCloseAsk] = useState(false);
-  const [performers, setPerformers] = useState<OtkPerformer[]>([]);
   const [deviceId] = useState(getRequestDraftDeviceId);
   const lastActivityRef = useRef(Date.now());
   const editorHydratingRef = useRef(false);
@@ -237,16 +236,6 @@ export const ServiceRequestsPanel = ({
   };
 
 
-  useEffect(() => {
-    if (!accountId || !canAssign) {
-      setPerformers([]);
-      return;
-    }
-    void fetchOtkPerformers(accountId)
-      .then(setPerformers)
-      .catch(() => setPerformers([]));
-  }, [accountId, canAssign]);
-
   const showRequestWindow = (
     request: ServiceRequest,
     work?: Partial<SaveRequestDraftInput>,
@@ -280,11 +269,12 @@ export const ServiceRequestsPanel = ({
     setEditing(request);
   };
 
-  const openEditor = async (request: ServiceRequest) => {
+  const openEditor = async (request: ServiceRequest, mode: "outgoing" | "incoming" = "outgoing") => {
     setError("");
+    setWindowMode(mode);
     editorHydratingRef.current = true;
     try {
-      if (!["draft", "submitted", "accepted"].includes(request.status) || request.applicant_account_id !== accountId) {
+      if (mode === "incoming" || !["draft", "submitted", "accepted"].includes(request.status) || request.applicant_account_id !== accountId) {
         editorDirtyRef.current = false;
         showRequestWindow(request);
         return;
@@ -352,6 +342,7 @@ export const ServiceRequestsPanel = ({
     setNaming(true);
     setTitle(requestTitleForToday());
     setOrderNumber("");
+    setServiceType("");
     setName(userName);
     setEmail(userEmail);
     setComment("");
@@ -371,6 +362,7 @@ export const ServiceRequestsPanel = ({
       setTitle(nextTitle);
       const created = await createServiceRequestDraft(accountId, executor?.id ?? null, nextTitle);
       await setServiceRequestOrderNumber(created.id, orderNumberRequired ? orderNumber : "");
+      if (serviceType) await setServiceRequestServiceType(created.id, serviceType);
       const saved = await saveServiceRequestDraft(created.id, {
         title: nextTitle,
         executorAccountId: executor?.id ?? null,
@@ -382,7 +374,7 @@ export const ServiceRequestsPanel = ({
       setNaming(false);
       setPendingInviteToken(null);
       await load();
-      if (openAfter) await openEditor({ ...saved, stores: [] });
+      if (openAfter) await openEditor({ ...saved, stores: [], service_type: serviceType || saved.service_type });
     } catch (e) {
       showToast(e instanceof Error ? e.message : "Не удалось создать заявку");
     } finally {
@@ -393,6 +385,10 @@ export const ServiceRequestsPanel = ({
   const beginCreate = (closeOnly: boolean) => {
     if (!title.trim()) {
       showToast("Введите название");
+      return;
+    }
+    if (!serviceType) {
+      showToast("Выберите тип услуги");
       return;
     }
     if (orderNumberRequired && !orderNumber.trim()) {
@@ -408,7 +404,7 @@ export const ServiceRequestsPanel = ({
   };
 
   const closeEditor = async (persist = true) => {
-    if (persist && editorDirtyRef.current && editing && ["draft", "submitted", "accepted"].includes(editing.status) && editing.applicant_account_id === accountId) {
+    if (persist && windowMode !== "incoming" && editorDirtyRef.current && editing && ["draft", "submitted", "accepted"].includes(editing.status) && editing.applicant_account_id === accountId) {
       setCloseAsk(true);
       return;
     }
@@ -515,7 +511,7 @@ export const ServiceRequestsPanel = ({
   };
 
   useEffect(() => {
-    if (!editing || !["draft", "submitted", "accepted"].includes(editing.status) || editing.applicant_account_id !== accountId || saving || editorHydratingRef.current) return;
+    if (!editing || windowMode === "incoming" || !["draft", "submitted", "accepted"].includes(editing.status) || editing.applicant_account_id !== accountId || saving || editorHydratingRef.current) return;
     const timer = window.setTimeout(() => {
       void persistWorkDraft(editing.id, payload())
         .then(() => replaceRequestNewProductDraft(editing.id, deviceId, collectNewProducts(storeDrafts, editing.id, editing.order_number ?? "")))
@@ -527,7 +523,7 @@ export const ServiceRequestsPanel = ({
   }, [editing?.id, editing?.status, deviceId, title, name, email, comment, executor, storeDrafts, saving]);
 
   useEffect(() => {
-    if (!editing || !["draft", "submitted", "accepted"].includes(editing.status) || editing.applicant_account_id !== accountId) return;
+    if (!editing || windowMode === "incoming" || !["draft", "submitted", "accepted"].includes(editing.status) || editing.applicant_account_id !== accountId) return;
     const timer = window.setInterval(() => {
       if (Date.now() - lastActivityRef.current < 120_000) {
         void heartbeatServiceRequestWorkDraft(editing.id, deviceId)
@@ -685,6 +681,28 @@ export const ServiceRequestsPanel = ({
       return haystack.includes(q);
     });
   }, [filteredRequests, requestSearch, stores]);
+  const expandRequestRows = (list: ServiceRequest[]) => {
+    const rows: { request: ServiceRequest; kind: "outgoing" | "incoming" }[] = [];
+    for (const request of list) {
+      const outgoing = request.applicant_account_id === accountId;
+      const incoming = request.executor_account_id === accountId;
+      if ((directionFilter === "all" || directionFilter === "outgoing") && outgoing) {
+        rows.push({ request, kind: "outgoing" });
+      }
+      if ((directionFilter === "all" || directionFilter === "incoming") && incoming) {
+        rows.push({ request, kind: "incoming" });
+      }
+    }
+    return rows;
+  };
+  const filteredRows = useMemo(
+    () => expandRequestRows(filteredRequests),
+    [filteredRequests, directionFilter, accountId],
+  );
+  const visibleRows = useMemo(
+    () => expandRequestRows(visibleRequests),
+    [visibleRequests, directionFilter, accountId],
+  );
   if (loading)
     return (
       <div className="elestet-inset py-16 text-center text-sm text-slate-400">
@@ -720,11 +738,23 @@ export const ServiceRequestsPanel = ({
         </div>
         {requestSearch && (
           <span className="whitespace-nowrap text-xs text-slate-400">
-            {visibleRequests.length === 0
+            {visibleRows.length === 0
               ? "Не найдено"
-              : `${visibleRequests.length} из ${filteredRequests.length}`}
+              : `${visibleRows.length} из ${filteredRows.length}`}
           </span>
         )}
+        <div className="flex gap-2">
+          {(["all", "outgoing", "incoming"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => { setDirectionFilter(value); setSelectedRequestIds([]); }}
+              className={directionFilter === value ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
+            >
+              {value === "all" ? "Все" : value === "outgoing" ? "Исходящие" : "Входящие"}
+            </button>
+          ))}
+        </div>
         {onMyDrafts && <button type="button" onClick={onMyDrafts} className="elestet-btn">Мои сохранённые черновики</button>}
         {canCreateLink && !clientMode && (
           <button
@@ -826,33 +856,19 @@ export const ServiceRequestsPanel = ({
         />
       </div>
       <div className="elestet-inset py-4">
-      <div className="elestet-section-header">
-        <div className="flex gap-2">
-          {(["all", "outgoing", "incoming"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => { setDirectionFilter(value); setSelectedRequestIds([]); }}
-              className={directionFilter === value ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
-            >
-              {value === "all" ? "Все" : value === "outgoing" ? "Исходящие" : "Входящие"}
-            </button>
-          ))}
-        </div>
-      </div>
       {error && (
         <div className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600">
           {error}
         </div>
       )}
-      {visibleRequests.length === 0 ? (
+      {visibleRows.length === 0 ? (
         <div className="py-16 text-center text-sm text-slate-400">
           {error ? "Не удалось завершить операцию. Подробности указаны выше." : requestSearch.trim() ? "Не найдено" : "Заявок пока нет"}
         </div>
       ) : (
-        <div className="mt-4 overflow-x-auto">
+        <div className="-mx-2 overflow-x-auto">
           {selectedRequestIds.length > 0 && canCreate && !isArchiveTab && (
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2 text-sm">
+            <div className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 text-sm">
               <span>Выбрано: {selectedRequestIds.length}</span>
               <button type="button" disabled={saving} onClick={() => setArchiveConfirm(selectedRequestIds)} className="rounded-xl bg-rose-50 px-3 py-1.5 text-rose-600 disabled:opacity-50">
                 Удалить выбранные
@@ -862,31 +878,32 @@ export const ServiceRequestsPanel = ({
           <table className="w-full text-center text-sm">
             <thead className="bg-slate-50 text-center text-[11px] uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-3">
-                  {!isArchiveTab && <input type="checkbox" aria-label="Выбрать все заявки" checked={visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").length > 0 && visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").every((request) => selectedRequestIds.includes(request.id))} onChange={(event) => setSelectedRequestIds(event.target.checked ? visibleRequests.filter((request) => request.applicant_account_id === accountId && request.status !== "cancelled").map((request) => request.id) : [])} disabled={!canCreate} />}
+                <th className="w-8 px-3 py-1.5">
+                  {!isArchiveTab && <input type="checkbox" aria-label="Выбрать все заявки" checked={visibleRows.filter((row) => row.kind === "outgoing" && row.request.status !== "cancelled").length > 0 && visibleRows.filter((row) => row.kind === "outgoing" && row.request.status !== "cancelled").every((row) => selectedRequestIds.includes(row.request.id))} onChange={(event) => setSelectedRequestIds(event.target.checked ? visibleRows.filter((row) => row.kind === "outgoing" && row.request.status !== "cancelled").map((row) => row.request.id) : [])} disabled={!canCreate} />}
                 </th>
-                <th className="px-4 py-3">ID</th>
-                <th className="px-4 py-3">Номер заказа</th>
-                <th className="px-4 py-3">Заявка</th>
-                <th className="px-4 py-3">Магазины / партии</th>
-                <th className="px-4 py-3">Статус</th>
-                <th className="px-4 py-3">Дата</th>
-                <th className="px-4 py-3" />
+                <th className="px-3 py-1.5">ID</th>
+                <th className="px-3 py-1.5">Номер заказа</th>
+                <th className="px-3 py-1.5">Заявка</th>
+                <th className="px-3 py-1.5">Магазины / партии</th>
+                <th className="px-3 py-1.5">Статус</th>
+                <th className="px-3 py-1.5">Дата</th>
+                <th className="w-px whitespace-nowrap py-1.5 pl-2 pr-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {visibleRequests.map((request) => {
+              {visibleRows.map(({ request, kind }) => {
                 const isApplicant = request.applicant_account_id === accountId;
+                const isOutgoing = kind === "outgoing";
                 return (
                   <tr
-                    key={request.id}
+                    key={`${request.id}-${kind}`}
                     className={isArchiveTab ? "" : "cursor-pointer hover:bg-slate-50/70"}
-                    onClick={() => { if (!isArchiveTab) void openEditor(request); }}
+                    onClick={() => { if (!isArchiveTab) void openEditor(request, kind); }}
                   >
-                    <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
-                      {!isArchiveTab && canCreate && isApplicant && request.status !== "cancelled" && <input type="checkbox" aria-label={`Выбрать заявку R-${request.short_id}`} checked={selectedRequestIds.includes(request.id)} onChange={(event) => setSelectedRequestIds((current) => event.target.checked ? [...current, request.id] : current.filter((id) => id !== request.id))} />}
+                    <td className="w-8 px-3 py-1.5" onClick={(event) => event.stopPropagation()}>
+                      {!isArchiveTab && canCreate && isOutgoing && request.status !== "cancelled" && <input type="checkbox" aria-label={`Выбрать заявку R-${request.short_id}`} checked={selectedRequestIds.includes(request.id)} onChange={(event) => setSelectedRequestIds((current) => event.target.checked ? [...current, request.id] : current.filter((id) => id !== request.id))} />}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-black">
+                    <td className="px-3 py-1.5 font-mono text-xs font-bold text-black">
                       <span>
                         C-
                         {request.applicant_company_short_id ??
@@ -895,20 +912,22 @@ export const ServiceRequestsPanel = ({
                       <br />
                       R-{request.short_id}
                     </td>
-                    <td className="px-4 py-3 text-sm text-slate-800">
+                    <td className="px-3 py-1.5 text-sm text-slate-800">
                       {request.order_number?.trim() || "—"}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-1.5">
                       <p className="font-medium text-slate-800">
                         {request.title || `Заявка R-${request.short_id}`}
                       </p>
                       <p className="text-xs text-slate-400">
-                        {isApplicant && request.executor_account_id === accountId
-                          ? "Исходящая · Входящая"
-                          : isApplicant ? "Исходящая" : `Заказчик: ${request.applicant_name || "—"}`}
+                        {isOutgoing
+                          ? "Исходящая"
+                          : isApplicant
+                            ? "Входящая"
+                            : `Заказчик: ${request.applicant_name || "—"}`}
                       </p>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-1.5">
                       {(request.stores ?? []).map((row) => {
                         const store = stores.find(
                           (item) => item.id === row.applicant_store_id,
@@ -922,7 +941,7 @@ export const ServiceRequestsPanel = ({
                         );
                       })}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-1.5">
                       <span
                         className={`rounded-xl px-2 py-1 text-xs font-medium ${tones[request.status]}`}
                       >
@@ -935,12 +954,12 @@ export const ServiceRequestsPanel = ({
                       )}
                       {request.status === "cancelled" && <p className="mt-1 text-xs text-rose-500">Отменено заказчиком</p>}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-400">
+                    <td className="px-3 py-1.5 text-xs text-slate-400">
                       {new Date(request.created_at).toLocaleDateString("ru-RU")}
                     </td>
-                    <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
-                      <div className="flex flex-wrap justify-center gap-1">
-                        {isArchiveTab && canCreate && isApplicant && (
+                    <td className="w-px whitespace-nowrap py-1.5 pl-2 pr-3" onClick={(event) => event.stopPropagation()}>
+                      <div className="flex flex-nowrap items-center justify-end gap-1">
+                        {isArchiveTab && canCreate && isOutgoing && (
                           <button
                             type="button"
                             disabled={restoringId === request.id}
@@ -950,13 +969,35 @@ export const ServiceRequestsPanel = ({
                             {restoringId === request.id ? "Восстановление…" : "Восстановить"}
                           </button>
                         )}
-                        {!isArchiveTab && canCreate && isApplicant && request.status === "rejected" && (
+                        {!isArchiveTab && canCreate && isOutgoing && request.status === "rejected" && (
                           <button type="button" onClick={() => { setReassigning(request); setExecutor(null); setError(""); }} className="rounded-xl border px-2.5 py-1.5 text-xs">
                             Другой исполнитель
                           </button>
                         )}
                         {!isArchiveTab && canCreate &&
-                          isApplicant &&
+                          isOutgoing &&
+                          request.status !== "draft" && (
+                            <button
+                              type="button"
+                              title="Копия"
+                              aria-label="Копия"
+                              onClick={() => setCopyConfirmId(request.id)}
+                              className="rounded-xl p-1.5 text-slate-300 hover:bg-blue-50 hover:text-blue-400"
+                            >
+                              <svg
+                                viewBox="0 0 24 24"
+                                className="h-3.5 w-3.5"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                              >
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                              </svg>
+                            </button>
+                          )}
+                        {!isArchiveTab && canCreate &&
+                          isOutgoing &&
                           ["draft", "submitted", "accepted"].includes(
                             request.status,
                           ) && (
@@ -976,7 +1017,7 @@ export const ServiceRequestsPanel = ({
                               </svg>
                             </button>
                           )}
-                        {!isArchiveTab && canCreate && isApplicant && request.status !== "cancelled" && (
+                        {!isArchiveTab && canCreate && isOutgoing && request.status !== "cancelled" && (
                           <button type="button" disabled={saving} onClick={() => setArchiveConfirm([request.id])} className="rounded-xl p-1.5 text-slate-300 hover:bg-red-50 hover:text-red-400 disabled:opacity-50">
                             <svg
                               viewBox="0 0 24 24"
@@ -989,100 +1030,6 @@ export const ServiceRequestsPanel = ({
                             </svg>
                           </button>
                         )}
-                        {!isArchiveTab && canCreate &&
-                          isApplicant &&
-                          request.status !== "draft" && (
-                            <button
-                              onClick={() =>
-                                void act(async () => {
-                                  openEditor(
-                                    await copyServiceRequest(request.id),
-                                  );
-                                })
-                              }
-                              className="rounded-xl border px-2.5 py-1.5 text-xs"
-                            >
-                              Копия
-                            </button>
-                          )}
-                        {!isArchiveTab && canManage &&
-                          request.executor_account_id === accountId &&
-                          request.status === "submitted" && (
-                            <>
-                              <button
-                                disabled={saving}
-                                onClick={() =>
-                                  void act(() =>
-                                    acceptServiceRequest(request.id),
-                                  )
-                                }
-                                className="rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs text-white"
-                              >
-                                Принять
-                              </button>
-                              <button
-                                disabled={saving}
-                                onClick={() => {
-                                  const reason =
-                                    window.prompt("Причина отклонения") ?? "";
-                                  void act(() =>
-                                    rejectServiceRequest(request.id, reason),
-                                  );
-                                }}
-                                className="rounded-xl bg-rose-50 px-2.5 py-1.5 text-xs text-rose-600"
-                              >
-                                Отклонить
-                              </button>
-                            </>
-                          )}
-                        {!isArchiveTab && canAssign &&
-                          !isApplicant &&
-                          request.status === "accepted" && (
-                            <select
-                              aria-label={`Ответственный за заявку R-${request.short_id}`}
-                              value={request.responsible_user_id ?? ""}
-                              disabled={saving}
-                              onChange={(event) =>
-                                void act(() =>
-                                  assignServiceRequestResponsible(
-                                    request.id,
-                                    event.target.value || null,
-                                  ),
-                                )
-                              }
-                              className="max-w-44 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600"
-                            >
-                              <option value="">Ответственный</option>
-                              {performers.map((performer) => (
-                                <option
-                                  key={performer.user_id}
-                                  value={performer.user_id}
-                                >
-                                  {performer.full_name}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        {!isArchiveTab && canStartWork &&
-                          !isApplicant &&
-                          request.status === "accepted" &&
-                          (request.work_started_at ? (
-                            <span className="rounded-xl bg-blue-50 px-2.5 py-1.5 text-xs text-blue-600">
-                              Работа начата
-                            </span>
-                          ) : (
-                            <button
-                              disabled={saving}
-                              onClick={() =>
-                                void act(() =>
-                                  startServiceRequestWork(request.id),
-                                )
-                              }
-                              className="rounded-xl bg-blue-600 px-2.5 py-1.5 text-xs text-white disabled:opacity-50"
-                            >
-                              Начать работу
-                            </button>
-                          ))}
                       </div>
                     </td>
                   </tr>
@@ -1189,6 +1136,15 @@ export const ServiceRequestsPanel = ({
                 <label className="text-xs font-medium text-slate-500">Название</label>
                 <input autoFocus type="text" value={title} onChange={(event) => setTitle(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100" />
               </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-slate-500">Тип услуги</label>
+                <select value={serviceType} onChange={(event) => setServiceType(event.target.value as "" | "production" | "fulfillment" | "transport")} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100">
+                  <option value="">Выберите тип услуги</option>
+                  <option value="production">Производство</option>
+                  <option value="fulfillment">Фулфилмент</option>
+                  <option value="transport">Перевозка</option>
+                </select>
+              </div>
               {orderNumberRequired && <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-slate-500">Номер заказа</label>
                 <input type="text" value={orderNumber} onChange={(event) => setOrderNumber(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100" />
@@ -1227,16 +1183,163 @@ export const ServiceRequestsPanel = ({
               requestId={editing?.short_id != null ? `R-${editing.short_id}` : "—"}
               requestUuid={editing?.id}
               workshopOrderNumber={editing?.order_number ?? ""}
+              serviceTypeLabel={serviceTypeLabel(editing?.service_type)}
               storeDrafts={storeDrafts}
               stores={stores}
               saving={saving}
               onStoreDraftsChange={(drafts) => { editorDirtyRef.current = true; setStoreDrafts(drafts); }}
               canSubmit={Boolean(resolvedExecutorId) && storeDrafts.length > 0}
               submitLabel={(editing?.current_version ?? 0) > 0 ? "Подтвердить корректировку" : "Подтвердить и отправить"}
+              incoming={windowMode === "incoming"}
+              canDecide={windowMode === "incoming" && canManage && editing?.status === "submitted" && editing.executor_account_id === accountId}
               onClose={() => void closeEditor()}
               onSave={() => void save(false)}
               onSubmit={() => void save(true)}
+              onAccept={() => {
+                if (!editing) return;
+                if (editing.service_type === "production") {
+                  setPlanStart("");
+                  setPlanEnd("");
+                  setAcceptAsk(true);
+                  return;
+                }
+                void act(async () => {
+                  await acceptServiceRequest(editing.id);
+                  await closeEditor(false);
+                });
+              }}
+              onReject={() => {
+                setRejectReason("");
+                setRejectAsk(true);
+              }}
             />
+          </div>
+        </div>
+      )}
+      {copyConfirmId && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setCopyConfirmId(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Вы действительно хотите создать копию?
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button
+                type="button"
+                className="elestet-btn"
+                onClick={() => setCopyConfirmId(null)}
+              >
+                Нет
+              </button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  const id = copyConfirmId;
+                  setCopyConfirmId(null);
+                  void act(async () => {
+                    openEditor(await copyServiceRequest(id));
+                  });
+                }}
+              >
+                Да
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {acceptAsk && editing && (
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setAcceptAsk(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Укажите плановые даты
+            </p>
+            <div className="mt-4 flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-slate-500">С</label>
+                <input type="date" value={planStart} onChange={(event) => setPlanStart(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100" />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-slate-500">По</label>
+                <input type="date" value={planEnd} onChange={(event) => setPlanEnd(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100" />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-center gap-2">
+              <button type="button" className="elestet-btn" onClick={() => setAcceptAsk(false)}>Нет</button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  if ((planStart && !planEnd) || (!planStart && planEnd)) {
+                    showToast("Укажите обе даты плана");
+                    return;
+                  }
+                  if (planStart && planEnd && planEnd < planStart) {
+                    showToast("Дата конца плана раньше даты начала");
+                    return;
+                  }
+                  const id = editing.id;
+                  setAcceptAsk(false);
+                  void act(async () => {
+                    await acceptServiceRequest(id, planStart || null, planEnd || null);
+                    await closeEditor(false);
+                  });
+                }}
+              >
+                Принять
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {rejectAsk && editing && (
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setRejectAsk(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Вы действительно хотите отклонить заявку?
+            </p>
+            <div className="mt-4 flex flex-col gap-1">
+              <label className="text-xs font-medium text-slate-500">Причина</label>
+              <input type="text" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100" />
+            </div>
+            <div className="mt-5 flex justify-center gap-2">
+              <button type="button" className="elestet-btn" onClick={() => setRejectAsk(false)}>Нет</button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  const id = editing.id;
+                  const reason = rejectReason;
+                  setRejectAsk(false);
+                  void act(async () => {
+                    await rejectServiceRequest(id, reason);
+                    await closeEditor(false);
+                  });
+                }}
+              >
+                Отклонить
+              </button>
+            </div>
           </div>
         </div>
       )}

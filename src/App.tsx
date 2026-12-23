@@ -1518,14 +1518,6 @@ function App() {
                       (isOwnerOrAdmin || permissions.request_manage) &&
                       !isReadOnly
                     }
-                    canAssignRequests={
-                      (isOwnerOrAdmin || permissions.request_assign) &&
-                      !isReadOnly
-                    }
-                    canStartRequestWork={
-                      (isOwnerOrAdmin || permissions.request_start_work) &&
-                      !isReadOnly
-                    }
                     canCreateClientLink={
                       (isOwnerOrAdmin ||
                         permissions.client_portal_access_manage) &&

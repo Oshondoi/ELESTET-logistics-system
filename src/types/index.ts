@@ -92,8 +92,6 @@ export interface RolePermissions {
   request_view: boolean;
   request_create: boolean;
   request_manage: boolean;
-  request_assign: boolean;
-  request_start_work: boolean;
   request_history_view: boolean;
   client_portal_access_manage: boolean;
   fulfillment_manage: boolean;
@@ -148,8 +146,6 @@ export const DEFAULT_PERMISSIONS: RolePermissions = {
   request_view: false,
   request_create: false,
   request_manage: false,
-  request_assign: false,
-  request_start_work: false,
   request_history_view: false,
   client_portal_access_manage: false,
   fulfillment_manage: false,
@@ -201,8 +197,6 @@ export const FULL_PERMISSIONS: RolePermissions = {
   request_view: true,
   request_create: true,
   request_manage: true,
-  request_assign: true,
-  request_start_work: true,
   request_history_view: true,
   client_portal_access_manage: true,
   fulfillment_manage: true,
@@ -1126,6 +1120,7 @@ export interface ServiceRequest {
   status: ServiceRequestStatus;
   title: string;
   order_number?: string | null;
+  service_type?: "production" | "fulfillment" | "transport" | null;
   applicant_name: string | null;
   applicant_email: string | null;
   comment: string | null;
@@ -1135,8 +1130,6 @@ export interface ServiceRequest {
   accepted_at: string | null;
   rejected_at: string | null;
   rejection_comment: string | null;
-  responsible_user_id: string | null;
-  work_started_at: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;

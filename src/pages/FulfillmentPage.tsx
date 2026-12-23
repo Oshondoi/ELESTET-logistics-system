@@ -526,8 +526,6 @@ interface FulfillmentPageProps {
   canManage?: boolean;
   canCreateRequests?: boolean;
   canManageRequests?: boolean;
-  canAssignRequests?: boolean;
-  canStartRequestWork?: boolean;
   canCreateClientLink?: boolean;
   canOtkAssign?: boolean;
   canStageJump?: boolean;
@@ -21217,8 +21215,6 @@ export const FulfillmentPage = ({
   canManage = true,
   canCreateRequests = true,
   canManageRequests = true,
-  canAssignRequests = false,
-  canStartRequestWork = false,
   canCreateClientLink = true,
   canOtkAssign = false,
   canStageJump = false,
@@ -21973,8 +21969,6 @@ export const FulfillmentPage = ({
           userName={userName}
           canCreate={canCreateRequests}
           canManage={canManageRequests}
-          canAssign={canAssignRequests}
-          canStartWork={canStartRequestWork}
           canCreateLink={canCreateClientLink}
           onMyDrafts={() => navigate("/my-requests")}
           onStoreCreated={onStoreCreated}
@@ -22805,14 +22799,14 @@ export const FulfillmentPage = ({
                 <table className="w-full text-center text-sm">
                   <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     <tr>
-                      <th className="w-8 px-3 py-3" />
-                      <th className="px-4 py-3 text-center">ID</th>
-                      <th className="px-4 py-3 text-center">Партия</th>
-                      <th className="px-4 py-3 text-center">Магазин</th>
-                      <th className="px-4 py-3 text-center">Этап</th>
-                      <th className="px-4 py-3 text-center">Статус</th>
-                      <th className="px-4 py-3 text-center">Создана</th>
-                      <th className="px-4 py-3 text-center" />
+                      <th className="w-8 px-3 py-1.5" />
+                      <th className="px-3 py-1.5 text-center">ID</th>
+                      <th className="px-3 py-1.5 text-center">Партия</th>
+                      <th className="px-3 py-1.5 text-center">Магазин</th>
+                      <th className="px-3 py-1.5 text-center">Этап</th>
+                      <th className="px-3 py-1.5 text-center">Статус</th>
+                      <th className="px-3 py-1.5 text-center">Создана</th>
+                      <th className="w-px whitespace-nowrap py-1.5 pl-2 pr-3 text-right" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -22866,7 +22860,7 @@ export const FulfillmentPage = ({
                           className="cursor-pointer hover:bg-slate-50/80 transition-colors"
                         >
                           <td
-                            className="w-8 px-3 py-3"
+                            className="w-8 px-3 py-1.5"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <input
@@ -22884,7 +22878,7 @@ export const FulfillmentPage = ({
                             />
                           </td>
                           <td
-                            className="px-4 py-3 text-xs font-mono font-bold text-black"
+                            className="px-3 py-1.5 text-xs font-mono font-bold text-black"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="flex items-center justify-center gap-1.5">
@@ -22960,7 +22954,7 @@ export const FulfillmentPage = ({
                                 })()}
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-1.5">
                             <div>
                               <p className="font-medium text-slate-800">
                                 {pb.name}
@@ -22972,10 +22966,10 @@ export const FulfillmentPage = ({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-1.5">
                             <span className="text-slate-300">—</span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-1.5">
                             <div className="flex flex-col gap-2">
                               {partnerPipelineStgs &&
                                 partnerPipelineStgs.length > 0 &&
@@ -23101,7 +23095,7 @@ export const FulfillmentPage = ({
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-1.5">
                             <div className="flex flex-col items-start">
                               {pb.status === "active" && (
                                 <svg
@@ -23147,7 +23141,7 @@ export const FulfillmentPage = ({
                               </span>
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-slate-400">
+                          <td className="px-3 py-1.5 text-slate-400">
                             {new Date(pb.created_at).toLocaleDateString(
                               "ru-RU",
                               {
@@ -23158,7 +23152,7 @@ export const FulfillmentPage = ({
                             )}
                           </td>
                           <td
-                            className="px-3 py-3 text-center"
+                            className="w-px whitespace-nowrap py-1.5 pl-2 pr-3 text-right"
                             onClick={(e) => e.stopPropagation()}
                           >
                             {isOpening && (
@@ -23219,7 +23213,7 @@ export const FulfillmentPage = ({
                   <table className="w-full text-center text-sm">
                     <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       <tr>
-                        <th className="w-8 px-3 py-3">
+                        <th className="w-8 px-3 py-1.5">
                           <input
                             type="checkbox"
                             className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0"
@@ -23254,13 +23248,13 @@ export const FulfillmentPage = ({
                             }}
                           />
                         </th>
-                        <th className="px-4 py-3 text-center">ID</th>
-                        <th className="px-4 py-3 text-center">Партия</th>
-                        <th className="px-4 py-3 text-center">Магазин</th>
-                        <th className="px-4 py-3 text-center">Этап</th>
-                        <th className="px-4 py-3 text-center">Статус</th>
-                        <th className="px-4 py-3 text-center">Создана</th>
-                        <th className="px-4 py-3 text-center">
+                        <th className="px-3 py-1.5 text-center">ID</th>
+                        <th className="px-3 py-1.5 text-center">Партия</th>
+                        <th className="px-3 py-1.5 text-center">Магазин</th>
+                        <th className="px-3 py-1.5 text-center">Этап</th>
+                        <th className="px-3 py-1.5 text-center">Статус</th>
+                        <th className="px-3 py-1.5 text-center">Создана</th>
+                        <th className="w-px whitespace-nowrap py-1.5 pl-2 pr-3 text-right">
                           <button
                             type="button"
                             title="Переместить выбранные в архив"
@@ -23311,7 +23305,7 @@ export const FulfillmentPage = ({
                             className={`transition-colors ${isArchived ? "" : "cursor-pointer hover:bg-slate-50/80"} ${isSelected ? "bg-blue-50/60" : ""}`}
                           >
                             <td
-                              className="w-8 px-3 py-3"
+                              className="w-8 px-3 py-1.5"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <input
@@ -23335,7 +23329,7 @@ export const FulfillmentPage = ({
                               />
                             </td>
                             <td
-                              className="px-4 py-3 text-xs font-mono font-bold text-black"
+                              className="px-3 py-1.5 text-xs font-mono font-bold text-black"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="flex items-center justify-center gap-1.5">
@@ -23416,7 +23410,7 @@ export const FulfillmentPage = ({
                                   })()}
                               </div>
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-1.5">
                               <div className="flex items-center justify-center gap-2">
                                 <p className="font-medium text-slate-800">
                                   {b.name}
@@ -23428,7 +23422,7 @@ export const FulfillmentPage = ({
                                 )}
                               </div>
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-1.5">
                               {s ? (
                                 <div>
                                   <p className="font-semibold text-slate-800">
@@ -23444,7 +23438,7 @@ export const FulfillmentPage = ({
                                 <span className="text-slate-300">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-1.5">
                               {(() => {
                                 const miniLabels: Record<string, string> = {
                                   reception: "Приём",
@@ -23628,7 +23622,7 @@ export const FulfillmentPage = ({
                                 );
                               })()}
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-1.5">
                               {isArchived ? (
                                 <span className="text-xs text-slate-400">
                                   {b.deleted_at
@@ -23695,7 +23689,7 @@ export const FulfillmentPage = ({
                                 </div>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-slate-400">
+                            <td className="px-3 py-1.5 text-slate-400">
                               {new Date(b.created_at).toLocaleDateString(
                                 "ru-RU",
                                 {
@@ -23706,7 +23700,7 @@ export const FulfillmentPage = ({
                               )}
                             </td>
                             <td
-                              className="px-3 py-3 text-center"
+                              className="w-px whitespace-nowrap py-1.5 pl-2 pr-3 text-right"
                               onClick={(e) => e.stopPropagation()}
                             >
                               {isArchived ? (
@@ -23721,7 +23715,7 @@ export const FulfillmentPage = ({
                                     : "Восстановить"}
                                 </button>
                               ) : canManage ? (
-                                <div className="flex items-center justify-center gap-1">
+                                <div className="flex items-center justify-end gap-1">
                                   <button
                                     type="button"
                                     title="Распечатать QR всех коробов партии"
@@ -23930,7 +23924,7 @@ export const FulfillmentPage = ({
                       <table className="w-full text-center text-sm">
                         <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                           <tr>
-                            <th className="w-8 px-3 py-3">
+                            <th className="w-8 px-3 py-1.5">
                               <input
                                 type="checkbox"
                                 className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0"
@@ -23949,13 +23943,13 @@ export const FulfillmentPage = ({
                                 }}
                               />
                             </th>
-                            <th className="px-4 py-3 text-center">ID</th>
-                            <th className="px-4 py-3 text-center">Партия</th>
-                            <th className="px-4 py-3 text-center">Магазин</th>
-                            <th className="px-4 py-3 text-center">Этап</th>
-                            <th className="px-4 py-3 text-center">Статус</th>
-                            <th className="px-4 py-3 text-center">Создана</th>
-                            <th className="px-4 py-3 text-center">
+                            <th className="px-3 py-1.5 text-center">ID</th>
+                            <th className="px-3 py-1.5 text-center">Партия</th>
+                            <th className="px-3 py-1.5 text-center">Магазин</th>
+                            <th className="px-3 py-1.5 text-center">Этап</th>
+                            <th className="px-3 py-1.5 text-center">Статус</th>
+                            <th className="px-3 py-1.5 text-center">Создана</th>
+                            <th className="w-px whitespace-nowrap py-1.5 pl-2 pr-3 text-right">
                               <button
                                 type="button"
                                 title="Переместить выбранные в архив"
@@ -24041,7 +24035,7 @@ export const FulfillmentPage = ({
                                     className="cursor-pointer hover:bg-slate-50/80 transition-colors"
                                   >
                                     <td
-                                      className="w-8 px-3 py-3"
+                                      className="w-8 px-3 py-1.5"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       <input
@@ -24060,7 +24054,7 @@ export const FulfillmentPage = ({
                                       />
                                     </td>
                                     <td
-                                      className="px-4 py-3 text-xs font-mono font-bold text-black"
+                                      className="px-3 py-1.5 text-xs font-mono font-bold text-black"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       <div className="flex items-center justify-center gap-1.5">
@@ -24151,7 +24145,7 @@ export const FulfillmentPage = ({
                                           })()}
                                       </div>
                                     </td>
-                                    <td className="px-4 py-3">
+                                    <td className="px-3 py-1.5">
                                       <div>
                                         <p className="font-medium text-slate-800">
                                           {pb.name}
@@ -24163,10 +24157,10 @@ export const FulfillmentPage = ({
                                         )}
                                       </div>
                                     </td>
-                                    <td className="px-4 py-3">
+                                    <td className="px-3 py-1.5">
                                       <span className="text-slate-300">—</span>
                                     </td>
-                                    <td className="px-4 py-3">
+                                    <td className="px-3 py-1.5">
                                       <div className="flex flex-col gap-2">
                                         {partnerPipelineStgs &&
                                           partnerPipelineStgs.length > 0 &&
@@ -24306,7 +24300,7 @@ export const FulfillmentPage = ({
                                         </div>
                                       </div>
                                     </td>
-                                    <td className="px-4 py-3">
+                                    <td className="px-3 py-1.5">
                                       <div className="flex flex-col items-start">
                                         {pb.status === "active" && (
                                           <svg
@@ -24362,7 +24356,7 @@ export const FulfillmentPage = ({
                                         </span>
                                       </div>
                                     </td>
-                                    <td className="px-4 py-3 text-slate-400">
+                                    <td className="px-3 py-1.5 text-slate-400">
                                       {new Date(
                                         pb.created_at,
                                       ).toLocaleDateString("ru-RU", {
@@ -24372,7 +24366,7 @@ export const FulfillmentPage = ({
                                       })}
                                     </td>
                                     <td
-                                      className="px-3 py-3 text-center"
+                                      className="w-px whitespace-nowrap py-1.5 pl-2 pr-3 text-right"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       {isOpening && (
@@ -24426,7 +24420,7 @@ export const FulfillmentPage = ({
                                   className={`transition-colors ${isArchived ? "" : "cursor-pointer hover:bg-slate-50/80"} ${isSelected ? "bg-blue-50/60" : ""}`}
                                 >
                                   <td
-                                    className="w-8 px-3 py-3"
+                                    className="w-8 px-3 py-1.5"
                                     onClick={(e) => e.stopPropagation()}
                                   >
                                     <input
@@ -24450,7 +24444,7 @@ export const FulfillmentPage = ({
                                     />
                                   </td>
                                   <td
-                                    className="px-4 py-3 text-xs font-mono font-bold text-black"
+                                    className="px-3 py-1.5 text-xs font-mono font-bold text-black"
                                     onClick={(e) => e.stopPropagation()}
                                   >
                                     <div className="flex items-center justify-center gap-1.5">
@@ -24544,7 +24538,7 @@ export const FulfillmentPage = ({
                                         })()}
                                     </div>
                                   </td>
-                                  <td className="px-4 py-3">
+                                  <td className="px-3 py-1.5">
                                     <div className="flex items-center justify-center gap-2">
                                       <p className="font-medium text-slate-800">
                                         {b.name}
@@ -24556,7 +24550,7 @@ export const FulfillmentPage = ({
                                       )}
                                     </div>
                                   </td>
-                                  <td className="px-4 py-3">
+                                  <td className="px-3 py-1.5">
                                     {s ? (
                                       <div>
                                         <p className="font-semibold text-slate-800">
@@ -24572,7 +24566,7 @@ export const FulfillmentPage = ({
                                       <span className="text-slate-300">—</span>
                                     )}
                                   </td>
-                                  <td className="px-4 py-3">
+                                  <td className="px-3 py-1.5">
                                     {(() => {
                                       const miniLabels: Record<string, string> =
                                         {
@@ -24776,7 +24770,7 @@ export const FulfillmentPage = ({
                                       );
                                     })()}
                                   </td>
-                                  <td className="px-4 py-3">
+                                  <td className="px-3 py-1.5">
                                     {isArchived ? (
                                       <span className="text-xs text-slate-400">
                                         {b.deleted_at
@@ -24852,7 +24846,7 @@ export const FulfillmentPage = ({
                                       </div>
                                     )}
                                   </td>
-                                  <td className="px-4 py-3 text-slate-400">
+                                  <td className="px-3 py-1.5 text-slate-400">
                                     {new Date(b.created_at).toLocaleDateString(
                                       "ru-RU",
                                       {
@@ -24863,7 +24857,7 @@ export const FulfillmentPage = ({
                                     )}
                                   </td>
                                   <td
-                                    className="px-3 py-3 text-center"
+                                    className="w-px whitespace-nowrap py-1.5 pl-2 pr-3 text-right"
                                     onClick={(e) => e.stopPropagation()}
                                   >
                                     {isArchived ? (
@@ -24878,7 +24872,7 @@ export const FulfillmentPage = ({
                                           : "Восстановить"}
                                       </button>
                                     ) : canManage ? (
-                                      <div className="flex items-center justify-center gap-1">
+                                      <div className="flex items-center justify-end gap-1">
                                         <button
                                           type="button"
                                           title="Распечатать QR всех коробов партии"

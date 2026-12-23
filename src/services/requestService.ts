@@ -87,6 +87,26 @@ export const setServiceRequestOrderNumber = async (requestId: string, orderNumbe
   throwRpc(error);
 };
 
+export const setServiceRequestServiceType = async (
+  requestId: string,
+  serviceType: "production" | "fulfillment" | "transport",
+): Promise<void> => {
+  const { error } = await client().rpc("set_service_request_service_type", {
+    p_request_id: requestId,
+    p_service_type: serviceType,
+  });
+  throwRpc(error);
+};
+
+export const serviceTypeLabel = (
+  serviceType: ServiceRequest["service_type"],
+): string => {
+  if (serviceType === "production") return "Производство";
+  if (serviceType === "fulfillment") return "Фулфилмент";
+  if (serviceType === "transport") return "Перевозка";
+  return "";
+};
+
 export const createServiceRequestFromForm = async (
   accountId: string,
   input: Omit<SaveRequestDraftInput, "stores">,
@@ -535,9 +555,15 @@ export const submitServiceRequest = async (requestId: string) => {
   return data as { ok: boolean; version: number };
 };
 
-export const acceptServiceRequest = async (requestId: string) => {
-  const { data, error } = await client().rpc("accept_service_request", {
+export const acceptServiceRequest = async (
+  requestId: string,
+  planStart?: string | null,
+  planEnd?: string | null,
+) => {
+  const { data, error } = await client().rpc("accept_service_request_with_plan", {
     p_request_id: requestId,
+    p_plan_start: planStart || null,
+    p_plan_end: planEnd || null,
   });
   throwRpc(error);
   return data as { ok: boolean };
@@ -553,29 +579,6 @@ export const rejectServiceRequest = async (
   });
   throwRpc(error);
   return data as { ok: boolean };
-};
-
-export const assignServiceRequestResponsible = async (
-  requestId: string,
-  userId: string | null,
-) => {
-  const { data, error } = await client().rpc(
-    "assign_service_request_responsible",
-    {
-      p_request_id: requestId,
-      p_user_id: userId,
-    },
-  );
-  throwRpc(error);
-  return Boolean(data);
-};
-
-export const startServiceRequestWork = async (requestId: string) => {
-  const { data, error } = await client().rpc("start_service_request_work", {
-    p_request_id: requestId,
-  });
-  throwRpc(error);
-  return Boolean(data);
 };
 
 export const copyServiceRequest = async (

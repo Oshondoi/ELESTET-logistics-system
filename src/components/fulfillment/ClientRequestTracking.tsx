@@ -58,7 +58,7 @@ export function ClientRequestTracking({accountId}: {accountId:string}) {
     {detail&&<>
       <div className="rounded-3xl bg-white p-5"><h3 className="text-xl font-semibold">C-{detail.applicant_company_short_id} / R-{detail.short_id} · {detail.title||'Заявка'}</h3>
         <p className="mt-2">{statuses[detail.status]??detail.status}</p><p className="mt-1 text-sm">Исполнитель: C-{detail.executor_company_short_id} · {detail.executor_company_name}</p>
-        <p className="mt-2 text-xs text-slate-500">Создана: {date(detail.created_at)} · Работа начата: {date(detail.work_started_at)} (Бишкек)</p></div>
+        <p className="mt-2 text-xs text-slate-500">Создана: {date(detail.created_at)} (Бишкек)</p></div>
       {!detail.batches.length&&<p className="rounded-2xl bg-white p-5 text-sm text-slate-500">Партии появятся после подтверждения товаров заявки.</p>}
       {detail.batches.map(b=><section key={b.id} className="space-y-4 rounded-3xl bg-white p-5">
         <div><h3 className="font-semibold">C-{b.owner_short_id} / P-{b.short_id} · {b.name}</h3><p className="mt-1 text-sm text-slate-500">{b.store_name} · {statuses[b.status]??b.status}</p></div>

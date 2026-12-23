@@ -231,28 +231,38 @@ export function RequestWindowVariants({
   requestId,
   requestUuid,
   workshopOrderNumber,
+  serviceTypeLabel,
   storeDrafts,
   stores,
   saving,
   canSubmit,
   submitLabel,
+  incoming = false,
+  canDecide = false,
   onClose,
   onSave,
   onSubmit,
+  onAccept,
+  onReject,
   onStoreDraftsChange,
 }: {
   title: string;
   requestId: string;
   requestUuid?: string;
   workshopOrderNumber?: string;
+  serviceTypeLabel?: string;
   storeDrafts: RequestStoreDraft[];
   stores: Store[];
   saving: boolean;
   canSubmit: boolean;
   submitLabel: string;
+  incoming?: boolean;
+  canDecide?: boolean;
   onClose: () => void;
   onSave: () => void;
   onSubmit: () => void;
+  onAccept?: () => void;
+  onReject?: () => void;
   onStoreDraftsChange: (drafts: RequestStoreDraft[]) => void;
 }) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -330,6 +340,7 @@ export function RequestWindowVariants({
     return fromCatalog || row.line.subject || "—";
   };
   const saveSpec = (row: ProductRow, text: string) => {
+    if (incoming) return;
     const barcodes = new Set(row.sizes.map((size) => size.barcode.trim()).filter(Boolean));
     const identity = [row.line.wbArticle, row.line.sellerArticle, row.line.color].filter(Boolean).join("|");
     onStoreDraftsChange(storeDrafts.map((draft) => {
@@ -371,6 +382,7 @@ export function RequestWindowVariants({
     return text || specDraftRef.current || specDraft;
   };
   const removeRow = (row: ProductRow) => {
+    if (incoming) return;
     const barcodes = new Set(row.sizes.map((size) => size.barcode.trim()).filter(Boolean));
     const identity = [row.line.wbArticle, row.line.sellerArticle, row.line.color].filter(Boolean).join("|");
     onStoreDraftsChange(storeDrafts.map((draft) => {
@@ -418,8 +430,16 @@ export function RequestWindowVariants({
             </p>
             <p className="shrink-0 text-sm text-slate-400">Заказ №<span className="font-bold">{workshopOrderNumber?.trim() || "—"}</span></p>
           </div>
-          <p className="mt-0.5 text-sm font-medium text-slate-800">
-            ID заявки: {requestId}
+          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-sm font-medium text-slate-800">
+            <span>ID заявки: {requestId}</span>
+            {serviceTypeLabel ? (
+              <>
+                <span>(Тип услуги)</span>
+                <span className="inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
+                  {serviceTypeLabel}
+                </span>
+              </>
+            ) : null}
           </p>
         </div>
         <button type="button" onClick={onClose} className="elestet-btn">Закрыть</button>
@@ -431,11 +451,13 @@ export function RequestWindowVariants({
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50">
                   <th className="w-8 px-3 py-2.5" />
-                  <th className="w-9 px-3 py-2.5">
-                    <input type="checkbox" aria-label="Выбрать все строки" checked={allSelected} onChange={(event) => setSelectedIds(event.target.checked ? rows.map((row) => row.id) : [])} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0" />
-                  </th>
+                  {!incoming && (
+                    <th className="w-9 px-3 py-2.5">
+                      <input type="checkbox" aria-label="Выбрать все строки" checked={allSelected} onChange={(event) => setSelectedIds(event.target.checked ? rows.map((row) => row.id) : [])} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0" />
+                    </th>
+                  )}
                   {TABLE_COLUMNS.map((column) => <th key={column.key} className="px-4 py-2.5 text-left text-xs font-medium text-slate-500 whitespace-nowrap">{column.label}</th>)}
-                  <th className="w-12 px-3 py-2.5" />
+                  {!incoming && <th className="w-12 px-3 py-2.5" />}
                 </tr>
               </thead>
               {rows.map((row) => {
@@ -448,9 +470,11 @@ export function RequestWindowVariants({
                           <path d="m9 18 6-6-6-6" />
                         </svg>
                       </td>
-                      <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
-                        <input type="checkbox" aria-label="Выбрать строку" checked={selectedIds.includes(row.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0" />
-                      </td>
+                      {!incoming && (
+                        <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                          <input type="checkbox" aria-label="Выбрать строку" checked={selectedIds.includes(row.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0" />
+                        </td>
+                      )}
                       {TABLE_COLUMNS.map((column) => (
                         <td key={column.key} className={column.key === "photo" ? "whitespace-nowrap px-2 py-2" : column.key === "wbArticle" ? "whitespace-nowrap px-4 py-3" : column.key === "subject" ? "whitespace-nowrap px-4 py-3 font-medium text-slate-800" : "whitespace-nowrap px-4 py-3 text-xs text-slate-500"}>
                           {column.key === "photo"
@@ -493,25 +517,27 @@ export function RequestWindowVariants({
                               : (row.line[column.key] || "—")}
                         </td>
                       ))}
-                      <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
-                        <button
-                          type="button"
-                          title="Удалить"
-                          aria-label="Удалить артикул"
-                          disabled={saving}
-                          onClick={() => removeRow(row)}
-                          className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-300 transition hover:bg-rose-50 hover:text-rose-500 disabled:opacity-50"
-                        >
-                          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.9">
-                            <path d="M9 4h6" /><path d="M5 7h14" />
-                            <path d="M8 7v10a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7" />
-                            <path d="M10 11v4" /><path d="M14 11v4" />
-                          </svg>
-                        </button>
-                      </td>
+                      {!incoming && (
+                        <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
+                          <button
+                            type="button"
+                            title="Удалить"
+                            aria-label="Удалить артикул"
+                            disabled={saving}
+                            onClick={() => removeRow(row)}
+                            className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-300 transition hover:bg-rose-50 hover:text-rose-500 disabled:opacity-50"
+                          >
+                            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.9">
+                              <path d="M9 4h6" /><path d="M5 7h14" />
+                              <path d="M8 7v10a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V7" />
+                              <path d="M10 11v4" /><path d="M14 11v4" />
+                            </svg>
+                          </button>
+                        </td>
+                      )}
                     </tr>
                     <tr>
-                      <td className="p-0" colSpan={TABLE_COLUMNS.length + 3}>
+                      <td className="p-0" colSpan={TABLE_COLUMNS.length + (incoming ? 1 : 3)}>
                         <div className="w-0 min-w-full" style={{ display: "grid", gridTemplateRows: isExpanded ? "1fr" : "0fr", transition: "grid-template-rows 220ms ease" }}>
                           <div className={isExpanded && editingSpecId === row.id ? "overflow-visible" : "overflow-hidden"}>
                             <div className="border-t border-slate-100 bg-slate-50/70">
@@ -548,44 +574,46 @@ export function RequestWindowVariants({
                                             className={`flex flex-col rounded-xl border border-slate-300 px-3 py-2 text-left ${editingSpecId === row.id ? "absolute z-30 bg-white" : "h-full min-h-full bg-slate-100"}`}
                                             style={editingSpecId === row.id && specLock ? { top: specLock.top, left: specLock.left, width: specLock.width, minHeight: specLock.height } : undefined}
                                           >
-                                            <div className="mb-1 flex items-center gap-2">
-                                              <button
-                                                type="button"
-                                                disabled={saving}
-                                                onClick={(event) => {
-                                                  if (editingSpecId === row.id) {
-                                                    const editor = specEditorRef.current;
-                                                    saveSpec(row, specTextToSave());
-                                                    return;
-                                                  }
-                                                  if (editingSpecId) {
-                                                    const current = rows.find((item) => item.id === editingSpecId);
-                                                    const editor = specEditorRef.current;
-                                                    if (current) saveSpec(current, specTextToSave());
-                                                  }
-                                                  const cell = event.currentTarget.closest("td");
-                                                  const block = event.currentTarget.closest("[data-spec-block]");
-                                                  setSpecEditHeight(cell instanceof HTMLElement ? cell.offsetHeight : 0);
-                                                  if (block instanceof HTMLElement) {
-                                                    setSpecLock({ top: block.offsetTop, left: block.offsetLeft, width: block.offsetWidth, height: block.offsetHeight });
-                                                  }
-                                                  setEditingSpecId(row.id);
-                                                  setSpecDraft(specText);
-                                                  specDraftRef.current = specText;
-                                                  setSpecEditNonce((current) => current + 1);
-                                                }}
-                                                className="relative inline-flex h-6 shrink-0 items-center justify-center rounded-full bg-blue-100 px-2.5 text-xs font-medium text-blue-700 hover:bg-blue-200 hover:text-blue-800 disabled:opacity-50"
-                                              >
-                                                <span className="invisible">Редактировать</span>
-                                                <span className="absolute inset-0 flex items-center justify-center">
-                                                  {editingSpecId === row.id ? "Сохранить" : "Редактировать"}
-                                                </span>
-                                              </button>
-                                            </div>
+                                            {!incoming && (
+                                              <div className="mb-1 flex items-center gap-2">
+                                                <button
+                                                  type="button"
+                                                  disabled={saving}
+                                                  onClick={(event) => {
+                                                    if (editingSpecId === row.id) {
+                                                      const editor = specEditorRef.current;
+                                                      saveSpec(row, specTextToSave());
+                                                      return;
+                                                    }
+                                                    if (editingSpecId) {
+                                                      const current = rows.find((item) => item.id === editingSpecId);
+                                                      const editor = specEditorRef.current;
+                                                      if (current) saveSpec(current, specTextToSave());
+                                                    }
+                                                    const cell = event.currentTarget.closest("td");
+                                                    const block = event.currentTarget.closest("[data-spec-block]");
+                                                    setSpecEditHeight(cell instanceof HTMLElement ? cell.offsetHeight : 0);
+                                                    if (block instanceof HTMLElement) {
+                                                      setSpecLock({ top: block.offsetTop, left: block.offsetLeft, width: block.offsetWidth, height: block.offsetHeight });
+                                                    }
+                                                    setEditingSpecId(row.id);
+                                                    setSpecDraft(specText);
+                                                    specDraftRef.current = specText;
+                                                    setSpecEditNonce((current) => current + 1);
+                                                  }}
+                                                  className="relative inline-flex h-6 shrink-0 items-center justify-center rounded-full bg-blue-100 px-2.5 text-xs font-medium text-blue-700 hover:bg-blue-200 hover:text-blue-800 disabled:opacity-50"
+                                                >
+                                                  <span className="invisible">Редактировать</span>
+                                                  <span className="absolute inset-0 flex items-center justify-center">
+                                                    {editingSpecId === row.id ? "Сохранить" : "Редактировать"}
+                                                  </span>
+                                                </button>
+                                              </div>
+                                            )}
                                             <div
                                               ref={editingSpecId === row.id ? specEditorRef : undefined}
                                               data-spec-text=""
-                                              contentEditable={editingSpecId === row.id}
+                                              contentEditable={!incoming && editingSpecId === row.id}
                                               suppressContentEditableWarning
                                               onInput={(event) => {
                                                 if (editingSpecId === row.id) {
@@ -632,14 +660,23 @@ export function RequestWindowVariants({
           {rows.length === 0 && <p className="px-5 py-8 text-center text-sm text-slate-400">Строк пока нет</p>}
         </div>
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3">
-        <button type="button" disabled={saving} onClick={() => setAddOpen(true)} className="elestet-btn elestet-btn-primary">Добавить товар</button>
-        <div className="flex items-center gap-3">
-          <button type="button" disabled={saving} onClick={onSave} className="elestet-btn">Сохранить</button>
-          <button type="button" disabled={saving || !canSubmit} onClick={onSubmit} className="elestet-btn !border-transparent !bg-slate-800 !font-semibold !text-white hover:!bg-slate-900">{submitLabel}</button>
+      {incoming ? (
+        canDecide ? (
+          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 bg-white px-4 py-3">
+            <button type="button" disabled={saving} onClick={onReject} className="elestet-btn">Отклонить</button>
+            <button type="button" disabled={saving} onClick={onAccept} className="elestet-btn elestet-btn-primary">Принять</button>
+          </div>
+        ) : null
+      ) : (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3">
+          <button type="button" disabled={saving} onClick={() => setAddOpen(true)} className="elestet-btn elestet-btn-primary">Добавить товар</button>
+          <div className="flex items-center gap-3">
+            <button type="button" disabled={saving} onClick={onSave} className="elestet-btn">Сохранить</button>
+            <button type="button" disabled={saving || !canSubmit} onClick={onSubmit} className="elestet-btn !border-transparent !bg-slate-800 !font-semibold !text-white hover:!bg-slate-900">{submitLabel}</button>
+          </div>
         </div>
-      </div>
-      <RequestAddProductModal
+      )}
+      {!incoming && <RequestAddProductModal
         open={addOpen}
         stores={stores}
         storeDrafts={storeDrafts}
@@ -676,7 +713,7 @@ export function RequestWindowVariants({
             ? storeDrafts.map((draft) => draft.storeId === storeId ? nextDraft : draft)
             : [...storeDrafts, nextDraft]);
         }}
-      />
+      />}
     </div>
   );
 }

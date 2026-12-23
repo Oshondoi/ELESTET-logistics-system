@@ -21,6 +21,10 @@
 - Добавление выполняется по email, UUID или короткому ID `U{n}`; можно последовательно добавить несколько человек.
 - Карточка роли показывает количество и плашки назначенных сотрудников.
 
+## Заявки — 23.12.2026
+
+Права `request_assign` и `request_start_work` сняты из типов, формы роли и `roles.permissions`. «Ответственный» и «Начать работу» в системе больше нет. Патч `supabase/patch_request_incoming_accept.sql` применён к production.
+
 ## Миграция
 
 - SQL: `supabase/patch_role_assignments.sql`.
