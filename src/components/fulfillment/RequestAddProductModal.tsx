@@ -49,7 +49,7 @@ export function RequestAddProductModal({
   const [newColor, setNewColor] = useState("");
   const [newArticle, setNewArticle] = useState("");
   const [newSpec, setNewSpec] = useState("");
-  const [newSizes, setNewSizes] = useState<Array<{ size: string; qty: string }>>([{ size: "", qty: "1" }]);
+  const [newSizes, setNewSizes] = useState<Array<{ size: string; qty: string }>>([{ size: "", qty: "0" }]);
   const [newPhotos, setNewPhotos] = useState<Array<{ mime: string; file_data: string; url: string }>>([]);
   const [newError, setNewError] = useState("");
 
@@ -67,7 +67,7 @@ export function RequestAddProductModal({
     setNewColor("");
     setNewArticle("");
     setNewSpec("");
-    setNewSizes([{ size: "", qty: "1" }]);
+    setNewSizes([{ size: "", qty: "0" }]);
     setNewPhotos([]);
     setNewError("");
   }, [open]);
@@ -131,7 +131,7 @@ export function RequestAddProductModal({
       kizSizeRows(product).forEach((row) => {
         const barcode = row.barcode === "—" ? "" : row.barcode;
         if (barcode && existing.has(barcode)) return;
-        const amount = Math.max(0, Number.parseInt(qty[row.rowKey] ?? "1", 10) || 0);
+        const amount = Math.max(0, Number.parseInt(qty[row.rowKey] ?? "0", 10) || 0);
         if (!amount) return;
         const catalogBarcodes = kizSizeRows(product).map((size) => size.barcode).filter((value) => value && value !== "—");
         items.push({
@@ -233,11 +233,11 @@ export function RequestAddProductModal({
 
   if (step === "new") {
     return (
-      <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/40" onMouseDown={() => setStep("choice")}>
+      <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/40" onMouseDown={onClose}>
         <div className="flex h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
           <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4">
             <p className="text-base font-semibold text-slate-800">Новый товар</p>
-            <button type="button" onClick={() => setStep("choice")} className="elestet-btn">Закрыть</button>
+            <button type="button" onClick={onClose} className="elestet-btn">Закрыть</button>
           </div>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
             {newError && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{newError}</p>}
@@ -293,14 +293,14 @@ export function RequestAddProductModal({
                   <input value={row.qty} onChange={(event) => setNewSizes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, qty: event.target.value.replace(/\D/g, "") } : item))} placeholder="Кол-во" className="w-28 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
                 </div>
               ))}
-              <button type="button" className="elestet-btn" onClick={() => setNewSizes((current) => [...current, { size: "", qty: "1" }])}>+ размер</button>
+              <button type="button" className="elestet-btn" onClick={() => setNewSizes((current) => [...current, { size: "", qty: "0" }])}>+ размер</button>
             </div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">Техническое задание
               <textarea value={newSpec} onChange={(event) => setNewSpec(event.target.value)} className="mt-1 min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
             </label>
           </div>
           <div className="flex shrink-0 justify-end gap-3 border-t border-slate-200 px-6 py-3">
-            <button type="button" onClick={() => setStep("choice")} className="elestet-btn">Отмена</button>
+            <button type="button" onClick={onClose} className="elestet-btn">Отмена</button>
             <button type="button" onClick={saveNewProduct} className="elestet-btn elestet-btn-primary">Добавить</button>
           </div>
         </div>
@@ -309,11 +309,11 @@ export function RequestAddProductModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/40" onMouseDown={() => setStep("choice")}>
+    <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/40" onMouseDown={onClose}>
       <div className="relative flex h-[90vh] w-[90vw] max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
           <h2 className="text-xl font-semibold text-slate-900">Из каталога</h2>
-          <button type="button" onClick={() => setStep("choice")} className="elestet-btn">Закрыть</button>
+          <button type="button" onClick={onClose} className="elestet-btn">Закрыть</button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col">
           {loadError && (
@@ -372,7 +372,7 @@ export function RequestAddProductModal({
                       setSelectedIds((current) => current.includes(product.id) ? current : [...current, product.id]);
                       setQty((current) => {
                         const next = { ...current };
-                        kizSizeRows(product).forEach((row) => { next[row.rowKey] = next[row.rowKey] ?? "1"; });
+                        kizSizeRows(product).forEach((row) => { next[row.rowKey] = next[row.rowKey] ?? "0"; });
                         return next;
                       });
                     }}
@@ -418,7 +418,7 @@ export function RequestAddProductModal({
                                 <span className="ml-2 font-mono text-xs text-slate-400">{row.barcode}</span>
                               </div>
                               <input
-                                value={qty[row.rowKey] ?? "1"}
+                                value={qty[row.rowKey] ?? "0"}
                                 onChange={(event) => setQty((current) => ({ ...current, [row.rowKey]: event.target.value.replace(/\D/g, "") }))}
                                 inputMode="numeric"
                                 aria-label={`Количество ${row.techSize}`}
@@ -436,7 +436,7 @@ export function RequestAddProductModal({
           </div>
         </div>
         <div className="flex shrink-0 justify-end gap-3 border-t border-slate-200 px-6 py-3">
-          <button type="button" onClick={() => setStep("choice")} className="elestet-btn">Закрыть</button>
+          <button type="button" onClick={onClose} className="elestet-btn">Закрыть</button>
           <button type="button" onClick={addSelected} disabled={selected.length === 0} className="elestet-btn elestet-btn-primary">Добавить</button>
         </div>
       </div>

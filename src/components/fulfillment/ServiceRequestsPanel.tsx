@@ -646,7 +646,7 @@ export const ServiceRequestsPanel = ({
     );
 
   return (
-    <div>
+    <div className="flex min-h-full flex-[1_0_auto] flex-col">
       <div className="elestet-main-header">
         <div className="elestet-search min-w-[240px] flex-1">
           <input

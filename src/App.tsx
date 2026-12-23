@@ -1474,7 +1474,8 @@ function App() {
               );
             })()}
 
-          <div className={effectivePage === "propertie" ? "flex min-h-0 flex-1 flex-col bg-white" : effectivePage === "calendar" ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 lg:p-4" : effectivePage === "stickers" ? "flex min-h-0 flex-1 flex-col overflow-y-scroll" : effectivePage === "finance_report" || effectivePage === "home" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-scroll p-2 sm:p-3 lg:p-4"}>
+          <div className={effectivePage === "propertie" ? "flex min-h-0 flex-1 flex-col bg-white" : effectivePage === "calendar" ? "flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 lg:p-4" : effectivePage === "stickers" ? "flex min-h-0 flex-1 flex-col overflow-y-scroll" : effectivePage === "finance_report" || effectivePage === "home" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex flex-1 flex-col overflow-y-scroll p-2 sm:p-3 lg:p-4"}>
+            <div className={effectivePage === "propertie" || effectivePage === "calendar" || effectivePage === "stickers" || effectivePage === "finance_report" || effectivePage === "home" ? "flex min-h-0 flex-1 flex-col" : "flex min-h-full flex-[1_0_auto] flex-col"}>
             {!isLoading && !error ? (
               effectivePage === "home" ? (
                 <HomePage
@@ -1851,6 +1852,7 @@ function App() {
                 />
               )
             ) : null}
+            </div>
           </div>
         </main>
       </div>

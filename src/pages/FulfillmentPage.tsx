@@ -21938,7 +21938,7 @@ export const FulfillmentPage = ({
     selectedEmptyBatchExportSupplies.length === 0;
 
   return (
-    <div className={workspaceTab === "workshop" ? "space-y-4" : undefined}>
+    <div className={`flex min-h-full flex-[1_0_auto] flex-col ${workspaceTab === "workshop" ? "space-y-4" : ""}`}>
       <div className="relative -mx-2 -mt-2 sm:-mx-3 sm:-mt-3 lg:-mx-4 lg:-mt-4">
         <div className="elestet-main-tabs">
           <ChromeTabs
@@ -21963,7 +21963,7 @@ export const FulfillmentPage = ({
         <PhoneBoxCamera onClose={() => setPhoneCameraOpen(false)} />
       ) : null}
       {workspaceTab === "requests" ? (
-        <div className="-mx-2 -mb-2 bg-white sm:-mx-3 sm:-mb-3 lg:-mx-4 lg:-mb-4">
+        <div className="-mx-2 -mb-2 flex flex-[1_0_auto] flex-col bg-white sm:-mx-3 sm:-mb-3 lg:-mx-4 lg:-mb-4">
         <ServiceRequestsPanel
           accountId={accountId}
           accountShortId={accountShortId}
@@ -22687,7 +22687,7 @@ export const FulfillmentPage = ({
               }}
             />
           ) : (
-          <div className="-mx-2 -mb-2 bg-white sm:-mx-3 sm:-mb-3 lg:-mx-4 lg:-mb-4">
+          <div className="-mx-2 -mb-2 flex flex-[1_0_auto] flex-col bg-white sm:-mx-3 sm:-mb-3 lg:-mx-4 lg:-mb-4">
           <>
           {/* Header */}
           <div className="elestet-main-header">
