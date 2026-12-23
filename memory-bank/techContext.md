@@ -3,7 +3,7 @@
 ## Окно заявки и текущий коммит — 23.12.2026
 
 - Опубликованное окно заявки лежит на `origin/main` с `7e40744`. Живой сайт после этого пуша в этой записи заново не проверялся. Прежняя запись про `848468f` опубликованное окно заявки больше не описывает.
-- Окно заявки: `src/components/fulfillment/RequestWindowVariants.tsx`, `src/components/fulfillment/RequestAddProductModal.tsx`, `src/components/fulfillment/ServiceRequestsPanel.tsx`. Прежний код на `origin/main` с `7e40744`. Поздние решения того же дня — «Новый товар», статусы, обязательный получатель, эталон «Заявок» и «Партий» — этот коммит публикует на `origin/main`.
+- Окно заявки: `src/components/fulfillment/RequestWindowVariants.tsx`, `src/components/fulfillment/RequestAddProductModal.tsx`, `src/components/fulfillment/ServiceRequestsPanel.tsx`. Прежний код на `origin/main` с `7e40744`. Поздние решения того же дня — «Новый товар», статусы, обязательный получатель, эталон «Заявок» и «Партий» — лежат на `origin/main` с `22f8dad`.
 - Новый товар: таблицы `service_request_new_products`, `service_request_new_product_sizes`, `service_request_new_product_photos` и черновые копии. Патч `supabase/patch_request_new_product.sql`. В этой записи база заново не перечитывалась. Правила экрана: `memory-bank/components/intake-requests.md`.
 - Номер заказа заявки: `service_requests.order_number`, запись через `set_service_request_order_number`. Обязательность — `fulfillment_settings.request_order_number_required`. Правила экрана: `memory-bank/components/intake-requests.md`.
 
