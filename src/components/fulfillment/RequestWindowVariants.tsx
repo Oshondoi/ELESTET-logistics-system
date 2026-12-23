@@ -410,14 +410,19 @@ export function RequestWindowVariants({
   });
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-white">
-      <div className="shrink-0 border-b-4 border-slate-700 bg-slate-100 px-4 py-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs uppercase text-slate-500">Заказ</p>
-            <h2 className="text-lg font-semibold">{title || "Заявка"} · {requestId}</h2>
+      <div className="flex shrink-0 items-center gap-4 border-b border-slate-100 px-6 py-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <p className="truncate text-lg font-semibold text-slate-800">
+              {title || "Заявка"}
+            </p>
+            <p className="shrink-0 text-sm text-slate-400">Заказ №<span className="font-bold">{workshopOrderNumber?.trim() || "—"}</span></p>
           </div>
-          <button type="button" onClick={onClose} className="elestet-btn">Закрыть</button>
+          <p className="mt-0.5 text-sm font-medium text-slate-800">
+            ID заявки: {requestId}
+          </p>
         </div>
+        <button type="button" onClick={onClose} className="elestet-btn">Закрыть</button>
       </div>
       <div ref={requestScrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-scroll bg-slate-50 p-4">
         <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-soft">

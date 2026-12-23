@@ -898,16 +898,31 @@ export const ServiceRequestsPanel = ({
                           ) && (
                             <button
                               type="button"
-                              className="rounded-xl border px-2.5 py-1.5 text-xs"
+                              className="rounded-xl p-1.5 text-slate-300 hover:bg-blue-50 hover:text-blue-400"
                             >
-                              {request.status === "draft"
-                                ? "Редактировать"
-                                : "Корректировка"}
+                              <svg
+                                viewBox="0 0 24 24"
+                                className="h-3.5 w-3.5"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                              >
+                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                              </svg>
                             </button>
                           )}
                         {canCreate && isApplicant && request.status !== "cancelled" && (
-                          <button type="button" disabled={saving} onClick={() => void removeRequests([request.id])} className="rounded-xl border border-rose-200 px-2.5 py-1.5 text-xs text-rose-600 disabled:opacity-50">
-                            Удалить
+                          <button type="button" disabled={saving} onClick={() => void removeRequests([request.id])} className="rounded-xl p-1.5 text-slate-300 hover:bg-red-50 hover:text-red-400 disabled:opacity-50">
+                            <svg
+                              viewBox="0 0 24 24"
+                              className="h-3.5 w-3.5"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                            >
+                              <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+                            </svg>
                           </button>
                         )}
                         {canCreate &&
