@@ -1,5 +1,12 @@
 # Tech Context
 
+## Подтверждение заявки и капсула «Архив» — 25.12.2026
+
+- Экран: `src/components/fulfillment/ServiceRequestsPanel.tsx`. После «Подтвердить и отправить» и «Подтвердить корректировку», если окно остаётся открытым, вызывается `open_service_request_work_draft` и при необходимости `seed_request_new_product_draft`. Сообщение «Черновик заявки недоступен» на список не выводится.
+- Капсула «Архив» стоит в той же группе, что «Все», «Исходящие», «Входящие», и вызывает тот же `openArchive`, что подтаб «Архив».
+- Код лежит только в локальном рабочем дереве. На `origin/main` его нет. Отдельного SQL-патча нет.
+- Правила экрана: `memory-bank/components/intake-requests.md`, раздел «Подтверждение заявки и капсула «Архив»».
+
 ## Окно заявки: себестоимость и итог — 25.12.2026
 
 - Экран: `src/components/fulfillment/RequestWindowVariants.tsx`, `src/components/fulfillment/ServiceRequestsPanel.tsx`, `src/types/index.ts`. Поле строки заявки: `ServiceRequestItemDraft.cost`.

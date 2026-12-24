@@ -510,13 +510,27 @@ export const ServiceRequestsPanel = ({
     await pending;
   };
 
+  const isTransferredDraftGone = (error: unknown) =>
+    (error instanceof Error ? error.message : String(error ?? "")).includes("Черновик заявки недоступен");
+
+  const restoreOpenRequestDraft = async (requestId: string) => {
+    await openServiceRequestWorkDraft(requestId, deviceId);
+    try { await seedRequestNewProductDraft(requestId); }
+    catch (seedError) { if (!isMissingRequestNewProductRpc(seedError)) throw seedError; }
+  };
+
   useEffect(() => {
     if (!editing || windowMode === "incoming" || !["draft", "submitted", "accepted"].includes(editing.status) || editing.applicant_account_id !== accountId || saving || editorHydratingRef.current) return;
     const timer = window.setTimeout(() => {
       void persistWorkDraft(editing.id, payload())
+        .catch(async (e) => {
+          if (!isTransferredDraftGone(e)) throw e;
+          await restoreOpenRequestDraft(editing.id);
+          await persistWorkDraft(editing.id, payload());
+        })
         .then(() => replaceRequestNewProductDraft(editing.id, deviceId, collectNewProducts(storeDrafts, editing.id, editing.order_number ?? "")))
         .catch((e) => {
-          if (!isMissingRequestNewProductRpc(e)) setError(e instanceof Error ? e.message : "Не удалось автоматически сохранить черновик");
+          if (!isMissingRequestNewProductRpc(e) && !isTransferredDraftGone(e)) setError(e instanceof Error ? e.message : "Не удалось автоматически сохранить заявку");
         });
     }, 600);
     return () => window.clearTimeout(timer);
@@ -527,8 +541,10 @@ export const ServiceRequestsPanel = ({
     const timer = window.setInterval(() => {
       if (Date.now() - lastActivityRef.current < 120_000) {
         void heartbeatServiceRequestWorkDraft(editing.id, deviceId)
-          .then((active) => { if (!active) setError("Черновик заявки недоступен. Откройте заявку заново."); })
-          .catch(() => setError("Не удалось проверить черновик заявки"));
+          .then(async (active) => { if (!active) await restoreOpenRequestDraft(editing.id); })
+          .catch((e) => {
+            if (!isTransferredDraftGone(e)) setError("Не удалось проверить заявку");
+          });
       }
     }, 30_000);
     return () => window.clearInterval(timer);
@@ -547,17 +563,27 @@ export const ServiceRequestsPanel = ({
       if (creating) {
         await createServiceRequestFromForm(accountId, payload(), pendingInviteToken);
       } else if (editing) {
-        await persistWorkDraft(editing.id, payload());
+        const writeCurrent = async () => {
+          await persistWorkDraft(editing.id, payload());
+          try {
+            await replaceRequestNewProductDraft(editing.id, deviceId, collectNewProducts(storeDrafts, editing.id, editing.order_number ?? ""));
+            await commitServiceRequestEditor(editing.id, deviceId);
+          } catch (saveError) {
+            if (!isMissingRequestNewProductRpc(saveError)) throw saveError;
+          }
+        };
         try {
-          await replaceRequestNewProductDraft(editing.id, deviceId, collectNewProducts(storeDrafts, editing.id, editing.order_number ?? ""));
-          await commitServiceRequestEditor(editing.id, deviceId);
-        } catch (saveError) {
-          if (!isMissingRequestNewProductRpc(saveError)) throw saveError;
+          await writeCurrent();
+        } catch (writeError) {
+          if (!isTransferredDraftGone(writeError)) throw writeError;
+          await restoreOpenRequestDraft(editing.id);
+          await writeCurrent();
         }
         if (submit) {
           await submitServiceRequest(editing.id);
           try { await discardRequestNewProductDraft(editing.id); }
           catch (discardError) { if (!isMissingRequestNewProductRpc(discardError)) throw discardError; }
+          if (!closeAfter) await restoreOpenRequestDraft(editing.id);
         }
         editorDirtyRef.current = false;
       }
@@ -569,7 +595,11 @@ export const ServiceRequestsPanel = ({
       await load();
       if (submit) onBatchesChanged?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось сохранить заявку");
+      if (isTransferredDraftGone(e)) {
+        if (!(editing && ["submitted", "accepted"].includes(editing.status))) setError("Не удалось сохранить заявку");
+      } else {
+        setError(e instanceof Error ? e.message : "Не удалось сохранить заявку");
+      }
     } finally {
       setSaving(false);
     }
@@ -753,12 +783,23 @@ export const ServiceRequestsPanel = ({
             <button
               key={value}
               type="button"
-              onClick={() => { setDirectionFilter(value); setSelectedRequestIds([]); }}
-              className={directionFilter === value ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
+              onClick={() => {
+                if (requestFilter === "archived") setRequestFilter("active");
+                setDirectionFilter(value);
+                setSelectedRequestIds([]);
+              }}
+              className={!isArchiveTab && directionFilter === value ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
             >
               {value === "all" ? "Все" : value === "outgoing" ? "Исходящие" : "Входящие"}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => void openArchive()}
+            className={isArchiveTab ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
+          >
+            Архив
+          </button>
         </div>
         {onMyDrafts && <button type="button" onClick={onMyDrafts} className="elestet-btn">Мои сохранённые черновики</button>}
         {canCreateLink && !clientMode && (
