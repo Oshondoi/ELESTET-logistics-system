@@ -534,7 +534,7 @@ export const ServiceRequestsPanel = ({
     return () => window.clearInterval(timer);
   }, [editing?.id, editing?.status, deviceId]);
 
-  const save = async (submit: boolean) => {
+  const save = async (submit: boolean, closeAfter = false) => {
     if (!editing && !creating) return;
     if (!resolvedExecutorId) {
       setError("Выберите получателя");
@@ -543,6 +543,7 @@ export const ServiceRequestsPanel = ({
     setSaving(true);
     setError("");
     try {
+      const editingId = editing?.id;
       if (creating) {
         await createServiceRequestFromForm(accountId, payload(), pendingInviteToken);
       } else if (editing) {
@@ -560,7 +561,11 @@ export const ServiceRequestsPanel = ({
         }
         editorDirtyRef.current = false;
       }
-      await closeEditor(false);
+      if (closeAfter) await closeEditor(false);
+      else if (editingId) {
+        const fresh = (await fetchServiceRequests(accountId)).find((item) => item.id === editingId);
+        if (fresh) setEditing(fresh);
+      }
       await load();
       if (submit) onBatchesChanged?.();
     } catch (e) {
@@ -1345,12 +1350,12 @@ export const ServiceRequestsPanel = ({
       )}
       {closeAsk && (
         <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="w-max max-w-[calc(100vw-2rem)] rounded-3xl bg-white p-6 shadow-2xl">
             <p className="text-base font-semibold text-slate-800">Сохранить изменения?</p>
-            <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <div className="mt-5 flex flex-nowrap justify-end gap-2">
               <button type="button" className="elestet-btn" onClick={() => setCloseAsk(false)}>Остаться</button>
               <button type="button" className="elestet-btn" onClick={() => void discardEditor()}>Закрыть без сохранения</button>
-              <button type="button" className="elestet-btn elestet-btn-primary" onClick={() => { setCloseAsk(false); void save(false); }}>Сохранить и выйти</button>
+              <button type="button" className="elestet-btn elestet-btn-primary" onClick={() => { setCloseAsk(false); void save(false, true); }}>Сохранить и выйти</button>
             </div>
           </div>
         </div>

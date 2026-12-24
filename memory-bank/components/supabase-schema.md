@@ -1,5 +1,10 @@
 # Supabase Schema
 
+## Request item cost — 25.12.2026
+
+- У строки товара заявки есть поле `cost` внутри JSON. Отдельной колонки SQL нет. Пишется в `service_request_stores.payload.items` и в черновик `service_request_work_drafts`. Это себестоимость заявки, не `products.cost_price` и не `wb_finance_report_costs`.
+- 25.12.2026 поле `cost` снято у товаров заявок в production. Очищены черновики `service_request_work_drafts`. В `service_request_stores`, версиях, корректировках и резервах ссылок ключа `cost` на момент очистки не было. `products.cost_price` и таблицы фин-отчёта не менялись. Отдельного SQL-патча в репозитории нет. Правила экрана: `memory-bank/components/intake-requests.md`, раздел «Окно заявки: очистка задания, итог и себестоимость».
+
 ## Request order number and supply archive permission
 
 - `supabase/patch_service_request_order_number.sql` adds nullable `service_requests.order_number`. Repeats are allowed. `set_service_request_order_number(uuid, text)` writes the trimmed value or null and requires `request_create` on the applicant company. The request editor that uses this column is still local and uncommitted.

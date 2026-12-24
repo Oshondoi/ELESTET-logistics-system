@@ -1071,6 +1071,7 @@ export interface ServiceRequestItemDraft {
   priority?: string;
   spec?: string;
   source?: "catalog" | "new";
+  cost?: number | null;
   request_id?: string;
   workshop_order_number?: string;
   catalog_wb_article?: string;

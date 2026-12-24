@@ -29,6 +29,8 @@ type ItemLine = {
   comment: string;
   source: string;
   photoData: string;
+  cost: string;
+  costMissing: boolean;
 };
 
 const emptyLine = (): ItemLine => ({
@@ -48,6 +50,8 @@ const emptyLine = (): ItemLine => ({
   comment: "",
   source: "",
   photoData: "",
+  cost: "",
+  costMissing: true,
 });
 
 const TABLE_COLUMNS: { key: keyof ItemLine | "orderType"; label: string }[] = [
@@ -55,7 +59,8 @@ const TABLE_COLUMNS: { key: keyof ItemLine | "orderType"; label: string }[] = [
   { key: "wbArticle", label: "Артикул ВБ/Продавца" },
   { key: "subject", label: "предмет" },
   { key: "color", label: "цвет" },
-  { key: "qty", label: "колво размера" },
+  { key: "qty", label: "Кол-во товара" },
+  { key: "cost", label: "Себестоимость" },
   { key: "orderType", label: "Источник" },
   { key: "status", label: "статус заказа" },
   { key: "discrepancy", label: "расхождение шт/%" },
@@ -91,7 +96,7 @@ const compareSizes = (left: string, right: string) => {
   return left.localeCompare(right, "ru");
 };
 
-type SizeRow = { spec: string; barcode: string; size: string; qty: string; discrepancy: string; rowKey: string };
+type SizeRow = { spec: string; barcode: string; size: string; qty: string; discrepancy: string; defect: string; comment: string; rowKey: string };
 
 type ProductRow = { id: string; storeId: string; line: ItemLine; sizes: SizeRow[] };
 
@@ -102,6 +107,9 @@ type CatalogIndex = {
   subjectByNm: Map<string, string>;
   subjectByVendor: Map<string, string>;
   subjectByBarcode: Map<string, string>;
+  costByNm: Map<string, string>;
+  costByVendor: Map<string, string>;
+  costByBarcode: Map<string, string>;
 };
 
 const emptyCatalog = (): CatalogIndex => ({
@@ -111,24 +119,35 @@ const emptyCatalog = (): CatalogIndex => ({
   subjectByNm: new Map(),
   subjectByVendor: new Map(),
   subjectByBarcode: new Map(),
+  costByNm: new Map(),
+  costByVendor: new Map(),
+  costByBarcode: new Map(),
 });
+
+const costText = (value: number | null | undefined) => (
+  value == null || !Number.isFinite(value) ? "" : String(value)
+);
 
 const addCatalogProduct = (catalog: CatalogIndex, product: Product) => {
   const subject = product.category?.trim() ?? "";
+  const cost = costText(product.cost_price);
   if (product.nm_id != null) {
     catalog.nmIds.add(String(product.nm_id));
     if (subject) catalog.subjectByNm.set(String(product.nm_id), subject);
+    if (cost) catalog.costByNm.set(String(product.nm_id), cost);
   }
   const vendorCode = product.vendor_code?.trim().toLowerCase();
   if (vendorCode) {
     catalog.vendorCodes.add(vendorCode);
     if (subject) catalog.subjectByVendor.set(vendorCode, subject);
+    if (cost) catalog.costByVendor.set(vendorCode, cost);
   }
   const rememberBarcode = (barcode: string) => {
     const value = barcode.trim();
     if (!value) return;
     catalog.barcodes.add(value);
     if (subject) catalog.subjectByBarcode.set(value, subject);
+    if (cost) catalog.costByBarcode.set(value, cost);
   };
   (product.barcodes ?? []).forEach(rememberBarcode);
   const sizes = Array.isArray(product.sizes) ? product.sizes as Array<{ skus?: string[] }> : [];
@@ -152,6 +171,47 @@ const catalogHasOrder = (catalog: CatalogIndex, row: ProductRow) => {
   return [row.line.barcode, ...row.sizes.map((size) => size.barcode)]
     .map((barcode) => barcode.trim())
     .some((barcode) => barcode && catalog.barcodes.has(barcode));
+};
+
+const catalogCost = (catalog: CatalogIndex, row: ProductRow) => {
+  const wbArticle = row.line.wbArticle.trim();
+  if (wbArticle && catalog.costByNm.has(wbArticle)) return catalog.costByNm.get(wbArticle) ?? "";
+  const sellerArticle = row.line.sellerArticle.trim().toLowerCase();
+  if (sellerArticle && catalog.costByVendor.has(sellerArticle)) return catalog.costByVendor.get(sellerArticle) ?? "";
+  const barcode = [row.line.barcode, ...row.sizes.map((size) => size.barcode)]
+    .map((value) => value.trim())
+    .find((value) => value && catalog.costByBarcode.has(value));
+  return barcode ? catalog.costByBarcode.get(barcode) ?? "" : "";
+};
+
+const groupDigits = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+
+const formatMoney = (value: number) => {
+  if (!Number.isFinite(value)) return "—";
+  const rounded = Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+  const negative = rounded.startsWith("-");
+  const body = negative ? rounded.slice(1) : rounded;
+  const [whole, fraction] = body.split(".");
+  const text = fraction == null ? groupDigits(whole) : `${groupDigits(whole)}.${fraction}`;
+  return negative ? `-${text}` : text;
+};
+
+const formatCountText = (value: string) => {
+  const trimmed = value.trim();
+  if (!trimmed) return "—";
+  const number = Number(trimmed.replace(",", "."));
+  return Number.isFinite(number) ? formatMoney(number) : trimmed;
+};
+
+const parseCount = (value: string) => {
+  const match = value.trim().replace(",", ".").match(/-?\d+(?:\.\d+)?/);
+  return match ? Number(match[0]) || 0 : 0;
+};
+
+const formatShare = (count: number, qty: number) => {
+  if (!count) return "—";
+  if (!qty) return `${formatMoney(count)}/—`;
+  return `${formatMoney(count)}/${formatMoney((count / qty) * 100)}%`;
 };
 
 const catalogSubject = (catalog: CatalogIndex, row: ProductRow) => {
@@ -187,6 +247,8 @@ const parseLines = (value: string): ItemLine[] => {
         comment: String(item.notes ?? ""),
         source: item.source === "new" ? "new" : item.source === "catalog" ? "catalog" : "",
         photoData: String(item.photo ?? ""),
+        cost: item.cost == null || item.cost === "" ? "" : String(item.cost),
+        costMissing: item.cost === undefined,
       })).filter((line) => line.wbArticle || line.sellerArticle || line.subject || line.barcode || line.photo || line.source === "new");
     }
   } catch {
@@ -207,7 +269,7 @@ const groupProductRows = (storeDrafts: RequestStoreDraft[]): ProductRow[] => {
         ? `new|${line.sellerArticle}`
         : [line.wbArticle, line.sellerArticle, line.color].filter(Boolean).join("|");
       const id = identity ? `${draft.storeId}:${identity}` : `${draft.storeId}:${index}`;
-      const sizeRow = { spec: line.spec, barcode: line.barcode, size: line.size, qty: line.qty, discrepancy: line.discrepancy, rowKey: `${id}-${index}` };
+      const sizeRow = { spec: line.spec, barcode: line.barcode, size: line.size, qty: line.qty, discrepancy: line.discrepancy, defect: line.defect, comment: line.comment, rowKey: `${id}-${index}` };
       const existing = groups.get(id);
       if (!existing) {
         groups.set(id, { id, storeId: draft.storeId, line: { ...line }, sizes: [sizeRow] });
@@ -215,6 +277,14 @@ const groupProductRows = (storeDrafts: RequestStoreDraft[]): ProductRow[] => {
         return;
       }
       existing.sizes.push(sizeRow);
+      if (!existing.line.comment && line.comment) existing.line.comment = line.comment;
+      if (!existing.line.defect && line.defect) existing.line.defect = line.defect;
+      if (existing.line.costMissing && !line.costMissing) {
+        existing.line.cost = line.cost;
+        existing.line.costMissing = false;
+      } else if (!existing.line.cost && line.cost) {
+        existing.line.cost = line.cost;
+      }
       const total = existing.sizes.reduce((sum, size) => sum + (Number(size.qty) || 0), 0);
       if (total) existing.line.qty = String(total);
     });
@@ -274,7 +344,15 @@ export function RequestWindowVariants({
   const [specScrollPad, setSpecScrollPad] = useState(0);
   const [specLock, setSpecLock] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
   const [specEditNonce, setSpecEditNonce] = useState(0);
+  const [clearAskId, setClearAskId] = useState<string | null>(null);
+  const [costSplit, setCostSplit] = useState<{ l: number; r: number }>({ l: 0, r: 0 });
+  const [costEditId, setCostEditId] = useState<string | null>(null);
+  const [costEditValue, setCostEditValue] = useState("");
+  const [costConfirm, setCostConfirm] = useState<{ rowId: string; value: string } | null>(null);
+  const [costClearId, setCostClearId] = useState<string | null>(null);
+  const costEditRef = useRef<HTMLInputElement>(null);
   const specDraftRef = useRef("");
+  const costTableRef = useRef<HTMLTableElement>(null);
   const requestScrollRef = useRef<HTMLDivElement>(null);
   const specBlockRef = useRef<HTMLDivElement>(null);
   const specEditorRef = useRef<HTMLDivElement>(null);
@@ -310,11 +388,91 @@ export function RequestWindowVariants({
       });
     return () => { cancelled = true; };
   }, [storeIdsKey]);
+  useLayoutEffect(() => {
+    const table = costTableRef.current;
+    if (!table) return;
+    const read = () => {
+      const next = { l: 0, r: 0 };
+      const nodes = Array.from(table.querySelectorAll<HTMLElement>("[data-split]")).filter((el) => !el.closest("tfoot"));
+      const widths = nodes.map((el) => el.style.width);
+      nodes.forEach((el) => { el.style.width = "auto"; });
+      nodes.forEach((el) => {
+        const side = el.dataset.side === "r" ? "r" : "l";
+        next[side] = Math.max(next[side], el.scrollWidth + el.offsetWidth - el.clientWidth);
+      });
+      nodes.forEach((el, index) => { el.style.width = widths[index]; });
+      setCostSplit((prev) => (prev.l === next.l && prev.r === next.r ? prev : next));
+    };
+    read();
+    let cancelled = false;
+    void document.fonts?.ready.then(() => { if (!cancelled) read(); });
+    return () => { cancelled = true; };
+  }, [rows, costEditId, costEditValue, catalogReady, incoming]);
   const orderTypeLabel = (row: ProductRow) => {
     if (row.line.source === "new") return "Новый";
     if (row.line.source === "catalog") return "Каталог";
     if (!rowHasOrder(row) || !catalogReady) return "—";
     return catalogHasOrder(catalogByStore[row.storeId] ?? emptyCatalog(), row) ? "Каталог" : "Новый";
+  };
+  const rowCostText = (row: ProductRow) => (row.line.costMissing ? "" : row.line.cost.trim());
+  const finishCostEdit = (row: ProductRow, raw: string) => {
+    if (incoming) return;
+    const stored = rowCostText(row);
+    const normalized = raw.trim().replace(",", ".");
+    if (normalized !== "" && (!Number.isFinite(Number(normalized)) || Number(normalized) < 0)) {
+      setCostEditId(null);
+      setCostEditValue("");
+      return;
+    }
+    const nextValue = normalized === "" ? "" : String(Number(normalized));
+    if (nextValue === stored) {
+      setCostEditId(null);
+      setCostEditValue("");
+      return;
+    }
+    if (!stored) {
+      saveCost(row, nextValue);
+      setCostEditId(null);
+      setCostEditValue("");
+      return;
+    }
+    setCostConfirm({ rowId: row.id, value: nextValue });
+  };
+  const rowDiscrepancy = (row: ProductRow) => row.sizes.reduce((sum, size) => sum + parseCount(size.discrepancy), 0);
+  const rowDefect = (row: ProductRow) => {
+    const fromSizes = row.sizes.reduce((sum, size) => sum + parseCount(size.defect), 0);
+    return fromSizes || parseCount(row.line.defect);
+  };
+  const rowHasSpec = (row: ProductRow) => Boolean((row.line.spec || row.sizes.map((item) => item.spec).find(Boolean) || "").trim());
+  const rowHasComment = (row: ProductRow) => Boolean((row.line.comment || row.sizes.map((item) => item.comment).find(Boolean) || "").trim());
+  const saveCost = (row: ProductRow, raw: string) => {
+    if (incoming) return;
+    const normalized = raw.trim().replace(",", ".");
+    const nextCost = normalized === "" ? null : Number(normalized);
+    if (nextCost != null && (!Number.isFinite(nextCost) || nextCost < 0)) return;
+    const barcodes = new Set(row.sizes.map((size) => size.barcode.trim()).filter(Boolean));
+    const identity = [row.line.wbArticle, row.line.sellerArticle, row.line.color].filter(Boolean).join("|");
+    onStoreDraftsChange(storeDrafts.map((draft) => {
+      if (draft.storeId !== row.storeId) return draft;
+      let items: ServiceRequestItemDraft[] = [];
+      try {
+        const parsed = JSON.parse(draft.itemsText) as ServiceRequestItemDraft[];
+        if (!Array.isArray(parsed)) return draft;
+        items = parsed;
+      } catch {
+        return draft;
+      }
+      return {
+        ...draft,
+        itemsText: JSON.stringify(items.map((item) => {
+          const itemIdentity = [item.wb_article, item.article, item.color].map((value) => String(value ?? "").trim()).filter(Boolean).join("|");
+          const sameRow = row.line.source === "new"
+            ? item.source === "new" && (item.article ?? "").trim() === row.line.sellerArticle.trim()
+            : item.source !== "new" && ((identity && itemIdentity === identity) || Boolean(item.barcode && barcodes.has(item.barcode)));
+          return sameRow ? { ...item, cost: nextCost } : item;
+        })),
+      };
+    }));
   };
   useLayoutEffect(() => {
     if (!editingSpecId) return;
@@ -339,6 +497,20 @@ export function RequestWindowVariants({
     const fromCatalog = catalogReady ? catalogSubject(catalogByStore[row.storeId] ?? emptyCatalog(), row) : "";
     return fromCatalog || row.line.subject || "—";
   };
+  const totalQty = rows.reduce((sum, row) => sum + (Number(row.line.qty) || 0), 0);
+  const totalSubjects = new Set(rows.map((row) => subjectLabel(row)).filter((value) => value && value !== "—")).size;
+  const totalCost = rows.reduce((sum, row) => {
+    const costText = rowCostText(row);
+    const cost = Number(costText.replace(",", "."));
+    const qty = Number(row.line.qty);
+    if (!costText.trim() || !Number.isFinite(cost) || !Number.isFinite(qty)) return sum;
+    return sum + qty * cost;
+  }, 0);
+  const totalDiscrepancy = rows.reduce((sum, row) => sum + rowDiscrepancy(row), 0);
+  const totalDefect = rows.reduce((sum, row) => sum + rowDefect(row), 0);
+  const totalSpec = rows.filter((row) => rowHasSpec(row)).length;
+  const totalComment = rows.filter((row) => rowHasComment(row)).length;
+  const hasCostTotal = rows.some((row) => rowCostText(row).trim());
   const saveSpec = (row: ProductRow, text: string) => {
     if (incoming) return;
     const barcodes = new Set(row.sizes.map((size) => size.barcode.trim()).filter(Boolean));
@@ -444,20 +616,42 @@ export function RequestWindowVariants({
         </div>
         <button type="button" onClick={onClose} className="elestet-btn">Закрыть</button>
       </div>
-      <div ref={requestScrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-scroll bg-slate-50 p-4">
-        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-soft">
-          <div className="max-w-full overflow-x-auto" style={{ paddingBottom: specScrollPad || undefined }}>
-            <table className="min-w-full w-max text-sm">
-              <thead>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-50 p-4">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-soft">
+          <div ref={requestScrollRef} className="min-h-0 flex-1 overflow-auto" style={{ paddingBottom: specScrollPad || undefined }}>
+            <table ref={costTableRef} className="min-w-full w-max text-sm">
+              <thead className="sticky top-0 z-20 bg-slate-50">
                 <tr className="border-b border-slate-100 bg-slate-50">
-                  <th className="w-8 px-3 py-2.5" />
+                  <th className="w-8 bg-slate-50 px-3 py-2.5" />
                   {!incoming && (
-                    <th className="w-9 px-3 py-2.5">
+                    <th className="w-9 bg-slate-50 px-3 py-2.5">
                       <input type="checkbox" aria-label="Выбрать все строки" checked={allSelected} onChange={(event) => setSelectedIds(event.target.checked ? rows.map((row) => row.id) : [])} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0" />
                     </th>
                   )}
-                  {TABLE_COLUMNS.map((column) => <th key={column.key} className="px-4 py-2.5 text-left text-xs font-medium text-slate-500 whitespace-nowrap">{column.label}</th>)}
-                  {!incoming && <th className="w-12 px-3 py-2.5" />}
+                  {TABLE_COLUMNS.map((column) => (
+                    <th key={column.key} className={`relative bg-slate-50 px-4 py-2.5 text-left text-xs font-medium text-slate-500 ${column.key === "qty" ? "" : "whitespace-nowrap"}`}>
+                      {column.key === "cost" ? (
+                        <div className="flex flex-col items-center gap-1">
+                          <span>Себестоимость</span>
+                          <span className="flex max-w-full items-center overflow-hidden rounded border border-slate-200 font-medium">
+                            <span className="px-1.5 py-0.5">За единицу</span>
+                            <span className="border-l border-slate-200 px-1.5 py-0.5">Сумма</span>
+                          </span>
+                          <span className="pointer-events-none absolute opacity-0">
+                            <span data-split="cost" data-side="l" className="box-border px-1.5 py-0.5 text-xs tabular-nums">000</span>
+                            <span data-split="cost" data-side="r" className="box-border px-1.5 py-0.5 text-xs tabular-nums">000</span>
+                          </span>
+                        </div>
+                      ) : column.key === "qty" ? (
+                        <span className="inline-block leading-tight">
+                          Кол-во
+                          <br />
+                          товара
+                        </span>
+                      ) : column.label}
+                    </th>
+                  ))}
+                  {!incoming && <th className="w-12 bg-slate-50 px-3 py-2.5" />}
                 </tr>
               </thead>
               {rows.map((row) => {
@@ -486,13 +680,115 @@ export function RequestWindowVariants({
                                   <div className="mt-0.5 text-xs text-slate-600">{row.line.sellerArticle || "—"}</div>
                                 </div>
                               )
+                            : column.key === "qty"
+                              ? formatCountText(row.line.qty)
                             : column.key === "orderType"
                               ? orderTypeLabel(row)
                             : column.key === "subject"
                               ? subjectLabel(row)
+                            : column.key === "cost"
+                              ? (() => {
+                                const stored = rowCostText(row);
+                                const qty = Number(row.line.qty);
+                                const costNumber = Number(stored.replace(",", "."));
+                                const unit = stored && Number.isFinite(costNumber) ? formatMoney(costNumber) : "";
+                                const sum = stored && Number.isFinite(costNumber) && Number.isFinite(qty)
+                                  ? formatMoney(qty * costNumber)
+                                  : "";
+                                const sideStyle = (side: "l" | "r") => (costSplit[side] > 0 ? { width: costSplit[side] } : undefined);
+                                const editing = !incoming && costEditId === row.id;
+                                const crossActive = editing ? Boolean(stored || costEditValue) : Boolean(stored);
+                                return (
+                                  <div className="flex items-center justify-center gap-1" onClick={(event) => event.stopPropagation()}>
+                                    <span className="relative mx-auto flex w-max shrink-0 items-stretch">
+                                      <span className={`flex w-max shrink-0 items-stretch rounded border border-slate-200 align-middle tabular-nums ${editing ? "invisible" : ""}`}>
+                                        <span data-split="cost" data-side="l" className="box-border flex min-h-[1.375rem] shrink-0 items-center justify-center whitespace-nowrap px-1.5 py-0.5 text-center leading-4" style={sideStyle("l")}>{unit}</span>
+                                        <span data-split="cost" data-side="r" className="box-border flex min-h-[1.375rem] shrink-0 items-center justify-center whitespace-nowrap border-l border-slate-200 px-1.5 py-0.5 text-center leading-4" style={sideStyle("r")}>{sum}</span>
+                                      </span>
+                                      {editing && (
+                                        <input
+                                          ref={costEditRef}
+                                          type="text"
+                                          inputMode="numeric"
+                                          pattern="[0-9]*"
+                                          aria-label="Себестоимость"
+                                          disabled={saving}
+                                          value={costEditValue}
+                                          autoFocus
+                                          onChange={(event) => setCostEditValue(event.target.value.replace(/\D/g, ""))}
+                                          onBlur={(event) => finishCostEdit(row, event.target.value)}
+                                          onKeyDown={(event) => {
+                                            if (event.key === "Enter") event.currentTarget.blur();
+                                          }}
+                                          className="absolute inset-0 box-border min-h-[1.375rem] rounded border border-slate-200 bg-white px-1.5 py-0.5 text-center text-xs tabular-nums text-slate-700 outline-none"
+                                        />
+                                      )}
+                                    </span>
+                                    {!incoming && (
+                                      <button
+                                        type="button"
+                                        title={editing ? "Вернуть прежнее значение" : "Очистить себестоимость"}
+                                        aria-label={editing ? "Вернуть прежнее значение" : "Очистить себестоимость"}
+                                        disabled={saving || !crossActive}
+                                        onMouseDown={(event) => event.preventDefault()}
+                                        onClick={() => {
+                                          if (editing) {
+                                            setCostEditId(null);
+                                            setCostEditValue("");
+                                            return;
+                                          }
+                                          if (stored) setCostClearId(row.id);
+                                        }}
+                                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${crossActive ? "text-rose-500 hover:bg-rose-50 hover:text-rose-600" : "cursor-not-allowed text-slate-300"} disabled:opacity-50`}
+                                      >
+                                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                          <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+                                        </svg>
+                                      </button>
+                                    )}
+                                    {!incoming && !editing && (
+                                      <button
+                                        type="button"
+                                        title="Себестоимость"
+                                        aria-label="Ввести себестоимость"
+                                        disabled={saving}
+                                        onClick={() => {
+                                          setCostEditId(row.id);
+                                          setCostEditValue(stored);
+                                        }}
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50"
+                                      >
+                                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.9">
+                                          <path d="M4 20h4l10-10-4-4L4 16v4z" />
+                                          <path d="M12 6l4 4" />
+                                        </svg>
+                                      </button>
+                                    )}
+                                    {!incoming && editing && (
+                                      <button
+                                        type="button"
+                                        title="Сохранить себестоимость"
+                                        aria-label="Сохранить себестоимость"
+                                        disabled={saving}
+                                        onMouseDown={(event) => event.preventDefault()}
+                                        onClick={() => finishCostEdit(row, costEditValue)}
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50"
+                                      >
+                                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                          <path d="M5 12l5 5 9-9" strokeLinecap="round" strokeLinejoin="round" />
+                                        </svg>
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })()
+                            : column.key === "discrepancy"
+                              ? formatShare(rowDiscrepancy(row), Number(row.line.qty) || 0)
+                            : column.key === "defect"
+                              ? formatShare(rowDefect(row), Number(row.line.qty) || 0)
                             : column.key === "spec"
                               ? (() => {
-                                const hasSpec = Boolean((row.line.spec || row.sizes.map((item) => item.spec).find(Boolean) || "").trim());
+                                const hasSpec = rowHasSpec(row);
                                 return (
                                   <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${hasSpec ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
                                     <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
@@ -564,8 +860,8 @@ export function RequestWindowVariants({
                                           ? <span className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-600">{sizeRow.size}</span>
                                           : <span className="text-xs text-slate-300">—</span>}
                                       </td>
-                                      <td className="w-px whitespace-nowrap px-4 py-2 text-xs text-slate-500">{sizeRow.qty || "—"}</td>
-                                      <td className="w-px whitespace-nowrap px-4 py-2 text-xs text-slate-500">{sizeRow.discrepancy || "—"}</td>
+                                      <td className="w-px whitespace-nowrap px-4 py-2 text-xs text-slate-500">{formatCountText(sizeRow.qty)}</td>
+                                      <td className="w-px whitespace-nowrap px-4 py-2 text-xs text-slate-500">{formatShare(parseCount(sizeRow.discrepancy), Number(sizeRow.qty) || 0)}</td>
                                       {sizeIndex === 0 && (
                                         <td rowSpan={row.sizes.length} className="relative h-px w-full overflow-visible px-4 py-2 align-top" style={editingSpecId === row.id && specEditHeight ? { height: specEditHeight } : undefined}>
                                           <div
@@ -608,6 +904,20 @@ export function RequestWindowVariants({
                                                     {editingSpecId === row.id ? "Сохранить" : "Редактировать"}
                                                   </span>
                                                 </button>
+                                                {(() => {
+                                                  const currentText = editingSpecId === row.id ? specDraft : specText;
+                                                  const canClear = Boolean(currentText.trim());
+                                                  return (
+                                                    <button
+                                                      type="button"
+                                                      disabled={saving || !canClear}
+                                                      onClick={() => setClearAskId(row.id)}
+                                                      className={`inline-flex h-6 shrink-0 items-center justify-center rounded-full px-2.5 text-xs font-medium ${canClear ? "bg-blue-100 text-blue-700 hover:bg-blue-200 hover:text-blue-800" : "cursor-not-allowed bg-slate-200 text-slate-400"}`}
+                                                    >
+                                                      Очистить
+                                                    </button>
+                                                  );
+                                                })()}
                                               </div>
                                             )}
                                             <div
@@ -655,6 +965,27 @@ export function RequestWindowVariants({
                   </tbody>
                 );
               })}
+              {rows.length > 0 && (
+                <tfoot className="sticky bottom-0 z-20 bg-slate-50">
+                  <tr className="border-t border-slate-200 bg-slate-50 text-sm font-bold text-slate-800">
+                    <td className="bg-slate-50 px-3 py-3" />
+                    {!incoming && <td className="bg-slate-50 px-3 py-3" />}
+                    <td className="bg-slate-50 px-4 py-3 text-base" colSpan={2}>ИТОГО</td>
+                    <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{totalSubjects}</td>
+                    <td className="bg-slate-50 px-4 py-3" />
+                    <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{formatMoney(totalQty)}</td>
+                    <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-center text-sm">{hasCostTotal ? formatMoney(totalCost) : "—"}</td>
+                    <td className="bg-slate-50 px-4 py-3" />
+                    <td className="bg-slate-50 px-4 py-3" />
+                    <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{formatShare(totalDiscrepancy, totalQty)}</td>
+                    <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{formatShare(totalDefect, totalQty)}</td>
+                    <td className="bg-slate-50 px-4 py-3" />
+                    <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{totalSpec}</td>
+                    <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{totalComment}</td>
+                    {!incoming && <td className="bg-slate-50 px-3 py-2" />}
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
           {rows.length === 0 && <p className="px-5 py-8 text-center text-sm text-slate-400">Строк пока нет</p>}
@@ -704,7 +1035,7 @@ export function RequestWindowVariants({
                 return rows.map((row, index) => index === sameSize ? { ...row, qty: (Number(row.qty) || 0) + (Number(item.qty) || 0) } : row);
               }
               const sameArticle = rows.find((row) => row.source === "new" && (row.article ?? "").trim() === (item.article ?? "").trim());
-              if (sameArticle) return [...rows, { ...item, photo: sameArticle.photo, photos: sameArticle.photos, subject: sameArticle.subject, color: sameArticle.color, spec: item.spec || sameArticle.spec }];
+              if (sameArticle) return [...rows, { ...item, photo: sameArticle.photo, photos: sameArticle.photos, subject: sameArticle.subject, color: sameArticle.color, spec: item.spec || sameArticle.spec, cost: item.cost ?? sameArticle.cost }];
               return [...rows, item];
             }, previous)),
             supplies: current?.supplies ?? [],
@@ -714,6 +1045,124 @@ export function RequestWindowVariants({
             : [...storeDrafts, nextDraft]);
         }}
       />}
+      {costClearId && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setCostClearId(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Вы действительно хотите очистить себестоимость?
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button
+                type="button"
+                className="elestet-btn"
+                onClick={() => setCostClearId(null)}
+              >
+                Нет
+              </button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  const row = rows.find((item) => item.id === costClearId);
+                  setCostClearId(null);
+                  if (!row) return;
+                  saveCost(row, "");
+                }}
+              >
+                Да
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {costConfirm && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setCostConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Вы действительно хотите изменить себестоимость?
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button
+                type="button"
+                className="elestet-btn"
+                onClick={() => {
+                  setCostConfirm(null);
+                  setCostEditId(null);
+                  setCostEditValue("");
+                }}
+              >
+                Нет
+              </button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  const row = rows.find((item) => item.id === costConfirm.rowId);
+                  const value = costConfirm.value;
+                  setCostConfirm(null);
+                  setCostEditId(null);
+                  setCostEditValue("");
+                  if (!row) return;
+                  saveCost(row, value);
+                }}
+              >
+                Да
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {clearAskId && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setClearAskId(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Вы действительно хотите очистить техническое задание?
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button
+                type="button"
+                className="elestet-btn"
+                onClick={() => setClearAskId(null)}
+              >
+                Нет
+              </button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  const row = rows.find((item) => item.id === clearAskId);
+                  setClearAskId(null);
+                  if (!row) return;
+                  saveSpec(row, "");
+                }}
+              >
+                Да
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
