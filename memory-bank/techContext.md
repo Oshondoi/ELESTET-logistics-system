@@ -4,7 +4,7 @@
 
 - Экран: `src/components/fulfillment/RequestWindowVariants.tsx`, `src/components/fulfillment/ServiceRequestsPanel.tsx`, `src/types/index.ts`. Поле строки заявки: `ServiceRequestItemDraft.cost`.
 - Себестоимость пишется в JSON товаров заявки, не в `products.cost_price` и не в таблицы фин-отчёта. Отдельного SQL-патча нет.
-- Код лежит только в локальном рабочем дереве. На `origin/main` его нет. 25.12.2026 поле `cost` снято у товаров заявок в production. Карточки товаров и фин-отчёт не менялись.
+- Код лежит на `origin/main` с `ff138b0`. 25.12.2026 поле `cost` снято у товаров заявок в production. Карточки товаров и фин-отчёт не менялись. Живой сайт после этого пуша заново не проверялся.
 - «Сохранить» и подтверждение заявки окно не закрывают. Закрывает `closeEditor` по кнопке закрытия. «Сохранить и выйти» вызывает сохранение с закрытием.
 - Числа окна заявки форматирует `formatMoney` в `RequestWindowVariants.tsx`: пробел по три цифры, только показ.
 - Правила экрана: `memory-bank/components/intake-requests.md`, раздел «Окно заявки: очистка задания, итог и себестоимость».
