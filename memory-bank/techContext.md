@@ -1,5 +1,17 @@
 # Tech Context
 
+## Журнал изменений заявок, Excel связки КИЗ и красные предупреждения — 29.12.2026
+
+- Строки заявки читаются из `service_request_lines` через `hydrateRequestLines` в `src/services/requestService.ts`. Запись идёт через `write_request_lines` через 600 мс после законченной правки. Отправка идёт через `submit_request_from_lines`. Если новых таблиц или функций нет, работает прежний черновик.
+- Realtime в `src/components/fulfillment/ServiceRequestsPanel.tsx`: список слушает `service_requests`, `service_request_stores`, `service_request_lines`; открытое окно слушает эти таблицы и `service_request_work_drafts`.
+- Архив читает `service_request_changes`. Старые записи по размерам для полей уровня товара схлопываются в `collapseRequestChanges`. Фильтр дат работает на клиенте.
+- Устройство: `src/lib/siteDevice.ts`, таблица `site_devices`, ID берётся из `elestet_fbs_scanner_device_v1`, кэш имени `elestet-site-device-name`. Вход: `src/App.tsx`. Переименование: `src/components/accounts/ProfileModal.tsx`.
+- Приоритет и кнопки окна: `src/components/fulfillment/RequestWindowVariants.tsx`.
+- Excel связки: `src/lib/kizLinkExcel.ts` и `src/components/kiz/KizLinkExcelDialog.tsx`.
+- Цвета: `src/components/layout/Topbar.tsx` и `src/App.tsx`.
+- SQL: `supabase/patch_request_service_type_setting.sql`, `supabase/patch_request_realtime.sql`, `supabase/patch_request_change_journal.sql`, `supabase/patch_request_archive_product_journal.sql`. Все применены в production.
+- Код лежит только в локальном рабочем дереве. На `origin/main` его нет.
+
 ## Подтверждение заявки и капсула «Архив» — 25.12.2026
 
 - Экран: `src/components/fulfillment/ServiceRequestsPanel.tsx`. После «Подтвердить и отправить» и «Подтвердить корректировку», если окно остаётся открытым, вызывается `open_service_request_work_draft` и при необходимости `seed_request_new_product_draft`. Сообщение «Черновик заявки недоступен» на список не выводится.

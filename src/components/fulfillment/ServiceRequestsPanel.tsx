@@ -21,6 +21,11 @@ import {
   heartbeatServiceRequestWorkDraft,
   fetchArchivedServiceRequests,
   fetchServiceRequests,
+  fetchServiceRequestWorkDraft,
+  fetchRequestChanges,
+  migrateRequestLines,
+  writeRequestLines,
+  type RequestChangeRow,
   openServiceRequestWorkDraft,
   rejectServiceRequest,
   type SaveRequestDraftInput,
@@ -37,6 +42,8 @@ import {
   type RequestNewProductDraftRow,
 } from "../../services/requestService";
 import { fetchFulfillmentSettings, upsertFulfillmentSettings } from "../../services/fulfillmentService";
+import { supabase } from "../../lib/supabase";
+import { fetchSiteDeviceNames, getSiteDeviceId, readCachedSiteDeviceName, siteTimezone } from "../../lib/siteDevice";
 import { showToast } from "../ui/Toast";
 import { ChromeTabs } from "../ui/ChromeTabs";
 import { RequestExecutorSelect } from "./RequestExecutorSelect";
@@ -141,6 +148,20 @@ const collectNewProducts = (drafts: StoreDraft[], requestId: string, orderNumber
   return [...rows.values()];
 };
 
+const localDayKey = (date: Date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const shiftLocalDay = (days: number) => {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() + days);
+  return localDayKey(date);
+};
+
 export const ServiceRequestsPanel = ({
   accountId,
   accountShortId,
@@ -165,6 +186,9 @@ export const ServiceRequestsPanel = ({
   const [naming, setNaming] = useState(false);
   const [orderNumber, setOrderNumber] = useState("");
   const [serviceType, setServiceType] = useState<"" | "production" | "fulfillment" | "transport">("");
+  const [preferredServiceType, setPreferredServiceType] = useState<"" | "production" | "fulfillment" | "transport">("");
+  const [serviceTypeMissing, setServiceTypeMissing] = useState(false);
+  const [serviceTypeAsk, setServiceTypeAsk] = useState(false);
   const [orderNumberRequired, setOrderNumberRequired] = useState(false);
   const [requestSettingsOpen, setRequestSettingsOpen] = useState(false);
   const [reassigning, setReassigning] = useState<ServiceRequest | null>(null);
@@ -195,11 +219,30 @@ export const ServiceRequestsPanel = ({
   const [inviteUrl, setInviteUrl] = useState("");
   const [inviteCopied, setInviteCopied] = useState(false);
   const [closeAsk, setCloseAsk] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveRows, setArchiveRows] = useState<RequestChangeRow[]>([]);
+  const [archiveRange, setArchiveRange] = useState<"today" | "yesterday" | "week" | "period">("today");
+  const [archiveFrom, setArchiveFrom] = useState("");
+  const [archiveTo, setArchiveTo] = useState("");
+  const [latestDeviceNames, setLatestDeviceNames] = useState<Record<string, string>>({});
+  const linesReadyRef = useRef(false);
   const [deviceId] = useState(getRequestDraftDeviceId);
   const lastActivityRef = useRef(Date.now());
   const editorHydratingRef = useRef(false);
   const editorDirtyRef = useRef(false);
   const workSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const editingRef = useRef<ServiceRequest | null>(null);
+  const windowModeRef = useRef(windowMode);
+  const storeDraftsRef = useRef(storeDrafts);
+  const titleRef = useRef(title);
+  const commentRef = useRef(comment);
+  const savingRef = useRef(saving);
+  editingRef.current = editing;
+  windowModeRef.current = windowMode;
+  storeDraftsRef.current = storeDrafts;
+  titleRef.current = title;
+  commentRef.current = comment;
+  savingRef.current = saving;
 
   const load = async () => {
     setLoading(true);
@@ -221,6 +264,40 @@ export const ServiceRequestsPanel = ({
     setArchivedRequests([]);
     void load();
   }, [accountId]);
+
+  const refreshRequestsQuietly = async () => {
+    try {
+      const rows = await fetchServiceRequests(accountId);
+      setRequests(rows);
+      if (archiveLoaded || requestFilter === "archived") {
+        setArchivedRequests(await fetchArchivedServiceRequests(accountId));
+        setArchiveLoaded(true);
+      }
+      return rows;
+    } catch {
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    let timer = 0;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void refreshRequestsQuietly(); }, 200);
+    };
+    const channel = client
+      .channel(`service-requests-rt-${accountId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "service_requests" }, schedule)
+      .on("postgres_changes", { event: "*", schema: "public", table: "service_request_stores" }, schedule)
+      .on("postgres_changes", { event: "*", schema: "public", table: "service_request_lines" }, schedule)
+      .subscribe();
+    return () => {
+      window.clearTimeout(timer);
+      void client.removeChannel(channel);
+    };
+  }, [accountId, archiveLoaded, requestFilter]);
 
   const openArchive = async () => {
     setRequestFilter("archived");
@@ -274,9 +351,22 @@ export const ServiceRequestsPanel = ({
     setWindowMode(mode);
     editorHydratingRef.current = true;
     try {
+      const linesReady = await migrateRequestLines(request.id);
+      linesReadyRef.current = linesReady;
       if (mode === "incoming" || !["draft", "submitted", "accepted"].includes(request.status) || request.applicant_account_id !== accountId) {
+        const freshRows = await fetchServiceRequests(accountId);
+        const fresh = freshRows.find((item) => item.id === request.id) ?? request;
         editorDirtyRef.current = false;
-        showRequestWindow(request);
+        showRequestWindow(fresh);
+        return;
+      }
+      if (linesReady) {
+        const freshRows = await fetchServiceRequests(accountId);
+        const fresh = freshRows.find((item) => item.id === request.id) ?? request;
+        try { await openServiceRequestWorkDraft(request.id, deviceId); }
+        catch { /* Отправка создаст аренду из текущих строк. */ }
+        editorDirtyRef.current = false;
+        showRequestWindow(fresh);
         return;
       }
       const work = await openServiceRequestWorkDraft(request.id, deviceId);
@@ -331,6 +421,71 @@ export const ServiceRequestsPanel = ({
     }
   };
 
+  useEffect(() => {
+    if (!supabase || !editing?.id) return;
+    const client = supabase;
+    const requestId = editing.id;
+    let timer = 0;
+    const pull = async () => {
+      if (editingRef.current?.id !== requestId || savingRef.current) return;
+      const rows = await refreshRequestsQuietly();
+      const fresh = rows?.find((item) => item.id === requestId);
+      if (!fresh || editingRef.current?.id !== requestId) return;
+      const outgoing = windowModeRef.current !== "incoming"
+        && fresh.applicant_account_id === accountId
+        && ["draft", "submitted", "accepted"].includes(fresh.status);
+      editorHydratingRef.current = true;
+      try {
+        if (outgoing && linesReadyRef.current) {
+          showRequestWindow(fresh);
+          editorDirtyRef.current = false;
+          return;
+        }
+        if (outgoing) {
+          const work = await fetchServiceRequestWorkDraft(requestId);
+          if (work) {
+            const remoteStores = (work.stores ?? []).map((row) => ({
+              storeId: row.store_id,
+              deliveryMode: row.delivery_mode,
+              intakeMode: row.intake_mode,
+              itemsText: itemsToLines((row.payload.items ?? []) as ServiceRequestItemDraft[]),
+              supplies: (row.payload.supplies ?? []) as RequestSupplyDraft[],
+            }));
+            const same = (work.title ?? titleRef.current) === titleRef.current
+              && (work.comment ?? commentRef.current) === commentRef.current
+              && JSON.stringify(remoteStores) === JSON.stringify(storeDraftsRef.current);
+            if (same) {
+              setEditing(fresh);
+              return;
+            }
+            showRequestWindow(fresh, work);
+            editorDirtyRef.current = false;
+            return;
+          }
+        }
+        showRequestWindow(fresh);
+        editorDirtyRef.current = false;
+      } finally {
+        window.setTimeout(() => { editorHydratingRef.current = false; }, 0);
+      }
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void pull(); }, 200);
+    };
+    const channel = client
+      .channel(`service-request-open-rt-${requestId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "service_request_work_drafts", filter: `request_id=eq.${requestId}` }, schedule)
+      .on("postgres_changes", { event: "*", schema: "public", table: "service_request_lines", filter: `request_id=eq.${requestId}` }, schedule)
+      .on("postgres_changes", { event: "*", schema: "public", table: "service_request_stores", filter: `request_id=eq.${requestId}` }, schedule)
+      .on("postgres_changes", { event: "*", schema: "public", table: "service_requests", filter: `id=eq.${requestId}` }, schedule)
+      .subscribe();
+    return () => {
+      window.clearTimeout(timer);
+      void client.removeChannel(channel);
+    };
+  }, [editing?.id, accountId]);
+
   const requestTitleForToday = () => {
     const today = new Date().toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
     return `Заявка ${today}`;
@@ -342,7 +497,9 @@ export const ServiceRequestsPanel = ({
     setNaming(true);
     setTitle(requestTitleForToday());
     setOrderNumber("");
-    setServiceType("");
+    setServiceType(preferredServiceType);
+    setServiceTypeMissing(false);
+    setServiceTypeAsk(false);
     setName(userName);
     setEmail(userEmail);
     setComment("");
@@ -388,7 +545,8 @@ export const ServiceRequestsPanel = ({
       return;
     }
     if (!serviceType) {
-      showToast("Выберите тип услуги");
+      setServiceTypeMissing(true);
+      setServiceTypeAsk(true);
       return;
     }
     if (orderNumberRequired && !orderNumber.trim()) {
@@ -404,7 +562,23 @@ export const ServiceRequestsPanel = ({
   };
 
   const closeEditor = async (persist = true) => {
-    if (persist && windowMode !== "incoming" && editorDirtyRef.current && editing && ["draft", "submitted", "accepted"].includes(editing.status) && editing.applicant_account_id === accountId) {
+    if (persist && editorDirtyRef.current && windowMode !== "incoming" && editing && ["draft", "submitted", "accepted"].includes(editing.status) && editing.applicant_account_id === accountId) {
+      const zone = siteTimezone();
+      try {
+        const written = await writeRequestLines(editing.id, payload().stores, {
+          id: getSiteDeviceId(),
+          name: readCachedSiteDeviceName(),
+          timezoneOffset: zone.offset,
+          timezoneName: zone.name,
+        });
+        linesReadyRef.current = written || linesReadyRef.current;
+        if (written) editorDirtyRef.current = false;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Не удалось сохранить заявку");
+        return;
+      }
+    }
+    if (persist && !linesReadyRef.current && windowMode !== "incoming" && editorDirtyRef.current && editing && ["draft", "submitted", "accepted"].includes(editing.status) && editing.applicant_account_id === accountId) {
       setCloseAsk(true);
       return;
     }
@@ -435,7 +609,12 @@ export const ServiceRequestsPanel = ({
   useEffect(() => {
     let active = true;
     void fetchFulfillmentSettings(accountId)
-      .then((row) => { if (active) setOrderNumberRequired(Boolean(row?.request_order_number_required)); })
+      .then((row) => {
+        if (!active) return;
+        setOrderNumberRequired(Boolean(row?.request_order_number_required));
+        const nextType = row?.request_service_type;
+        setPreferredServiceType(nextType === "production" || nextType === "fulfillment" || nextType === "transport" ? nextType : "");
+      })
       .catch(() => { if (active) setError("Не удалось загрузить настройки заявок"); });
     return () => { active = false; };
   }, [accountId]);
@@ -446,6 +625,20 @@ export const ServiceRequestsPanel = ({
     try {
       const saved = await upsertFulfillmentSettings(accountId, { request_order_number_required: value });
       setOrderNumberRequired(Boolean(saved.request_order_number_required));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить настройку");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const savePreferredServiceType = async (value: "" | "production" | "fulfillment" | "transport") => {
+    setSaving(true);
+    setError("");
+    try {
+      const saved = await upsertFulfillmentSettings(accountId, { request_service_type: value || null });
+      const nextType = saved.request_service_type;
+      setPreferredServiceType(nextType === "production" || nextType === "fulfillment" || nextType === "transport" ? nextType : "");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось сохранить настройку");
     } finally {
@@ -520,18 +713,35 @@ export const ServiceRequestsPanel = ({
   };
 
   useEffect(() => {
-    if (!editing || windowMode === "incoming" || !["draft", "submitted", "accepted"].includes(editing.status) || editing.applicant_account_id !== accountId || saving || editorHydratingRef.current) return;
+    if (!editing || windowMode === "incoming" || !["draft", "submitted", "accepted"].includes(editing.status) || editing.applicant_account_id !== accountId || saving || editorHydratingRef.current || !editorDirtyRef.current) return;
     const timer = window.setTimeout(() => {
-      void persistWorkDraft(editing.id, payload())
-        .catch(async (e) => {
-          if (!isTransferredDraftGone(e)) throw e;
-          await restoreOpenRequestDraft(editing.id);
-          await persistWorkDraft(editing.id, payload());
-        })
-        .then(() => replaceRequestNewProductDraft(editing.id, deviceId, collectNewProducts(storeDrafts, editing.id, editing.order_number ?? "")))
-        .catch((e) => {
-          if (!isMissingRequestNewProductRpc(e) && !isTransferredDraftGone(e)) setError(e instanceof Error ? e.message : "Не удалось автоматически сохранить заявку");
-        });
+      const zone = siteTimezone();
+      void writeRequestLines(editing.id, payload().stores, {
+        id: getSiteDeviceId(),
+        name: readCachedSiteDeviceName(),
+        timezoneOffset: zone.offset,
+        timezoneName: zone.name,
+      }).then(async (written) => {
+        linesReadyRef.current = written;
+        if (written) {
+          editorDirtyRef.current = false;
+          return;
+        }
+        await persistWorkDraft(editing.id, payload());
+        await replaceRequestNewProductDraft(editing.id, deviceId, collectNewProducts(storeDrafts, editing.id, editing.order_number ?? ""));
+      }).catch(async (e) => {
+        if (isTransferredDraftGone(e)) {
+          try {
+            await restoreOpenRequestDraft(editing.id);
+            await persistWorkDraft(editing.id, payload());
+            return;
+          } catch (restoreError) {
+            setError(restoreError instanceof Error ? restoreError.message : "Не удалось автоматически сохранить заявку");
+            return;
+          }
+        }
+        if (!isMissingRequestNewProductRpc(e)) setError(e instanceof Error ? e.message : "Не удалось автоматически сохранить заявку");
+      });
     }, 600);
     return () => window.clearTimeout(timer);
   }, [editing?.id, editing?.status, deviceId, title, name, email, comment, executor, storeDrafts, saving]);
@@ -572,12 +782,24 @@ export const ServiceRequestsPanel = ({
             if (!isMissingRequestNewProductRpc(saveError)) throw saveError;
           }
         };
-        try {
-          await writeCurrent();
-        } catch (writeError) {
-          if (!isTransferredDraftGone(writeError)) throw writeError;
-          await restoreOpenRequestDraft(editing.id);
-          await writeCurrent();
+        const zone = siteTimezone();
+        const written = await writeRequestLines(editing.id, payload().stores, {
+          id: getSiteDeviceId(),
+          name: readCachedSiteDeviceName(),
+          timezoneOffset: zone.offset,
+          timezoneName: zone.name,
+        });
+        linesReadyRef.current = written;
+        if (written) {
+          editorDirtyRef.current = false;
+        } else {
+          try {
+            await writeCurrent();
+          } catch (writeError) {
+            if (!isTransferredDraftGone(writeError)) throw writeError;
+            await restoreOpenRequestDraft(editing.id);
+            await writeCurrent();
+          }
         }
         if (submit) {
           await submitServiceRequest(editing.id);
@@ -738,6 +960,20 @@ export const ServiceRequestsPanel = ({
     () => expandRequestRows(visibleRequests),
     [visibleRequests, directionFilter, accountId],
   );
+  const visibleArchiveRows = useMemo(() => {
+    const today = localDayKey(new Date());
+    const yesterday = shiftLocalDay(-1);
+    const weekStart = shiftLocalDay(-6);
+    return archiveRows.filter((row) => {
+      const day = localDayKey(new Date(row.created_at));
+      if (archiveRange === "today") return day === today;
+      if (archiveRange === "yesterday") return day === yesterday;
+      if (archiveRange === "week") return day >= weekStart && day <= today;
+      const from = archiveFrom || today;
+      const to = archiveTo || today;
+      return day >= (from <= to ? from : to) && day <= (from <= to ? to : from);
+    });
+  }, [archiveRows, archiveRange, archiveFrom, archiveTo]);
   if (loading)
     return (
       <div className="elestet-inset py-16 text-center text-sm text-slate-400">
@@ -1161,9 +1397,58 @@ export const ServiceRequestsPanel = ({
                 <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${orderNumberRequired ? "translate-x-[22px]" : "translate-x-[2px]"}`} />
               </button>
             </div>
+            <div className="border-t border-slate-100 px-6 py-5">
+              <p className="text-sm text-slate-800">Автовыбор тип услуги</p>
+              <div className="mt-3 space-y-2">
+                {([
+                  ["production", "Производство"],
+                  ["fulfillment", "Фулфилмент"],
+                  ["transport", "Перевозка"],
+                ] as const).map(([value, label]) => {
+                  const checked = preferredServiceType === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      disabled={saving}
+                      aria-pressed={checked}
+                      onClick={() => void savePreferredServiceType(checked ? "" : value)}
+                      className="flex w-full items-center gap-3 rounded-xl px-1 py-1.5 text-left text-sm text-slate-800 disabled:opacity-50"
+                    >
+                      <span className={`flex h-4 w-4 items-center justify-center rounded border ${checked ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white"}`}>
+                        {checked && (
+                          <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="3">
+                            <path d="M5 12l5 5 9-9" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        )}
+                      </span>
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div className="flex justify-end border-t border-slate-100 px-6 py-4">
               <button type="button" onClick={() => setRequestSettingsOpen(false)} className="rounded-2xl border border-slate-200 px-4 py-2 text-sm text-slate-500 hover:bg-slate-50">Закрыть</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {serviceTypeAsk && (
+        <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/40 p-4" onMouseDown={() => setServiceTypeAsk(false)}>
+          <div className="relative w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+            <button
+              type="button"
+              aria-label="Закрыть"
+              onClick={() => setServiceTypeAsk(false)}
+              className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-50 hover:text-slate-700"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+              </svg>
+            </button>
+            <p className="pr-8 text-base font-semibold text-slate-800">Выберите тип услуги</p>
           </div>
         </div>
       )}
@@ -1184,7 +1469,15 @@ export const ServiceRequestsPanel = ({
               </div>
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-slate-500">Тип услуги</label>
-                <select value={serviceType} onChange={(event) => setServiceType(event.target.value as "" | "production" | "fulfillment" | "transport")} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100">
+                <select
+                  value={serviceType}
+                  disabled={Boolean(preferredServiceType)}
+                  onChange={(event) => {
+                    setServiceType(event.target.value as "" | "production" | "fulfillment" | "transport");
+                    setServiceTypeMissing(false);
+                  }}
+                  className={`w-full rounded-xl border bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:ring-2 disabled:bg-slate-50 disabled:text-slate-700 ${serviceTypeMissing ? "border-rose-500 focus:border-rose-500 focus:ring-rose-100" : "border-slate-200 focus:border-blue-300 focus:ring-blue-100"}`}
+                >
                   <option value="">Выберите тип услуги</option>
                   <option value="production">Производство</option>
                   <option value="fulfillment">Фулфилмент</option>
@@ -1230,6 +1523,7 @@ export const ServiceRequestsPanel = ({
               requestUuid={editing?.id}
               workshopOrderNumber={editing?.order_number ?? ""}
               serviceTypeLabel={serviceTypeLabel(editing?.service_type)}
+              serviceType={editing?.service_type}
               storeDrafts={storeDrafts}
               stores={stores}
               saving={saving}
@@ -1241,6 +1535,18 @@ export const ServiceRequestsPanel = ({
               onClose={() => void closeEditor()}
               onSave={() => void save(false)}
               onSubmit={() => void save(true)}
+              onArchive={() => {
+                if (!editing) return;
+                void fetchRequestChanges(editing.id).then(async (rows) => {
+                  const today = localDayKey(new Date());
+                  setArchiveRows(rows);
+                  setArchiveRange("today");
+                  setArchiveFrom(today);
+                  setArchiveTo(today);
+                  setLatestDeviceNames(await fetchSiteDeviceNames([...new Set(rows.map((row) => row.device_id).filter(Boolean))]));
+                  setArchiveOpen(true);
+                }).catch((e) => setError(e instanceof Error ? e.message : "Не удалось открыть архив"));
+              }}
               onAccept={() => {
                 if (!editing) return;
                 if (editing.service_type === "production") {
@@ -1385,6 +1691,88 @@ export const ServiceRequestsPanel = ({
               >
                 Отклонить
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {archiveOpen && (
+        <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/45" onMouseDown={() => setArchiveOpen(false)}>
+          <div className="flex h-[90vh] w-[90vw] flex-col rounded-3xl bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="mb-4 flex items-center justify-between">
+              <p className="text-base font-semibold text-slate-800">Архив</p>
+              <button type="button" className="elestet-btn" onClick={() => setArchiveOpen(false)}>Закрыть</button>
+            </div>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              {([
+                ["today", "Сегодня"],
+                ["yesterday", "Вчера"],
+                ["week", "7 дней"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={archiveRange === value ? "elestet-btn elestet-btn-primary" : "elestet-btn is-quiet"}
+                  onClick={() => {
+                    const today = localDayKey(new Date());
+                    setArchiveRange(value);
+                    if (value === "today") {
+                      setArchiveFrom(today);
+                      setArchiveTo(today);
+                    } else if (value === "yesterday") {
+                      const yesterday = shiftLocalDay(-1);
+                      setArchiveFrom(yesterday);
+                      setArchiveTo(yesterday);
+                    } else {
+                      setArchiveFrom(shiftLocalDay(-6));
+                      setArchiveTo(today);
+                    }
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+              <input
+                type="date"
+                value={archiveFrom}
+                onChange={(event) => {
+                  setArchiveFrom(event.target.value);
+                  setArchiveRange("period");
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+              />
+              <input
+                type="date"
+                value={archiveTo}
+                onChange={(event) => {
+                  setArchiveTo(event.target.value);
+                  setArchiveRange("period");
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto font-bold">
+              {archiveRows.length === 0 ? <p className="text-sm text-slate-400">Правок пока нет</p> : visibleArchiveRows.length === 0 ? <p className="text-sm text-slate-400">{archiveRange === "week" || (archiveRange === "period" && archiveFrom !== archiveTo) ? "За этот период правок нет" : "За этот день правок нет"}</p> : visibleArchiveRows.map((row) => {
+                const latest = latestDeviceNames[row.device_id];
+                const deviceLabel = latest && latest !== row.device_name ? `${row.device_name} (${latest})` : row.device_name;
+                const actionLabel = row.action === "add" ? "Создан" : row.action === "delete" ? "Удалён" : "Изменён";
+                const actionClass = row.action === "add" ? "text-emerald-600" : row.action === "delete" ? "text-rose-600" : "text-orange-500";
+                const fieldLabel = row.field_name === "qty" ? "Кол-во" : row.field_name === "cost" ? "Себестоимость" : row.field_name === "priority" ? "Приоритет" : row.field_name === "spec" ? "ТЗ" : row.field_name === "comment" ? "Комментарий" : "";
+                const showBarcode = row.field_name === "qty" && Boolean(row.barcode);
+                return (
+                  <div key={row.id} className="border-b border-slate-100 py-3 text-sm text-slate-800">
+                    <p className={actionClass}>{actionLabel}</p>
+                    <p>артикул</p>
+                    <p>{row.wb_article || "—"}</p>
+                    <p>{row.article || "—"}</p>
+                    {showBarcode ? <p>баркод {row.barcode}{row.size ? ` ${row.size}` : ""}</p> : null}
+                    {fieldLabel ? <p>{fieldLabel}</p> : null}
+                    {row.action === "update" ? (
+                      <p><span className="underline line-through">{row.old_value || "—"}</span> {row.new_value || "—"}</p>
+                    ) : null}
+                    <p className="mt-1 text-xs text-slate-400">{new Date(row.created_at).toLocaleString("ru-RU")} · {row.actor_name} · {row.actor_email} · {deviceLabel} · {row.timezone_offset} {row.timezone_name}</p>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

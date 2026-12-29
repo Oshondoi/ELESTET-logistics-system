@@ -224,7 +224,7 @@ export const Topbar = ({ title, pageTabs, userName, userEmail, isAdmin, activeAc
               <path d="M10 18a2 2 0 0 0 4 0" />
             </svg>
             {localUnread > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-500 px-0.5 text-[9px] font-bold text-white leading-none">
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-0.5 text-[9px] font-bold text-white leading-none">
                 {localUnread > 99 ? '99+' : localUnread}
               </span>
             )}

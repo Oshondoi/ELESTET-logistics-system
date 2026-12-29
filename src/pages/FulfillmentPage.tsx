@@ -164,6 +164,7 @@ import {
   getScannerDeviceIdentity,
   setScannerDeviceName,
 } from "../lib/scannerDeviceIdentity";
+import { fetchSiteDeviceName, saveSiteDeviceName } from "../lib/siteDevice";
 import { kizValidationError, normalizeKizCode } from "../lib/kizCode";
 import {
   GS_SEPARATOR,
@@ -5165,6 +5166,11 @@ const BatchDetailModal = ({
           return;
         }
         const nextIdentity = setScannerDeviceName(enteredName);
+        try {
+          if (!(await fetchSiteDeviceName())) await saveSiteDeviceName(enteredName);
+        } catch {
+          // Локальное имя сканера остаётся, пока таблица устройств недоступна.
+        }
         setPackingScannerIdentity(nextIdentity);
         auditContext = {
           ...packingKizAuditContext,

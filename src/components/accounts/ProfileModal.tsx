@@ -5,6 +5,7 @@ import { Modal } from '../ui/Modal'
 import { supabase } from '../../lib/supabase'
 import { MailPreferences } from './MailPreferences'
 import { validatePassword, normalizePassword, passwordsMatch } from '../../lib/passwordUtils'
+import { fetchSiteDeviceName, saveSiteDeviceName } from '../../lib/siteDevice'
 
 interface ProfileModalProps {
   open: boolean
@@ -32,6 +33,10 @@ export const ProfileModal = ({
   const [nameSuccess, setNameSuccess] = useState(false)
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [passwordSuccess, setPasswordSuccess] = useState(false)
+  const [deviceName, setDeviceName] = useState('')
+  const [deviceError, setDeviceError] = useState<string | null>(null)
+  const [deviceSuccess, setDeviceSuccess] = useState(false)
+  const [isSavingDevice, setIsSavingDevice] = useState(false)
 
   useEffect(() => {
     if (open) {
@@ -42,6 +47,9 @@ export const ProfileModal = ({
       setNameSuccess(false)
       setPasswordError(null)
       setPasswordSuccess(false)
+      setDeviceError(null)
+      setDeviceSuccess(false)
+      void fetchSiteDeviceName().then(setDeviceName).catch(() => setDeviceName(''))
     }
   }, [open, userName])
 
@@ -133,6 +141,33 @@ export const ProfileModal = ({
           <div className="flex justify-end">
             <Button type="submit" disabled={isSavingName}>
               {isSavingName ? 'Сохранение...' : 'Сохранить имя'}
+            </Button>
+          </div>
+        </form>
+
+        <hr className="border-slate-100" />
+
+        <form className="grid gap-3" onSubmit={(e) => {
+          e.preventDefault()
+          setIsSavingDevice(true)
+          setDeviceError(null)
+          setDeviceSuccess(false)
+          void saveSiteDeviceName(deviceName)
+            .then((saved) => { setDeviceName(saved); setDeviceSuccess(true) })
+            .catch((err) => setDeviceError(err instanceof Error ? err.message : 'Не удалось сохранить имя устройства'))
+            .finally(() => setIsSavingDevice(false))
+        }}>
+          <Input
+            label="Имя устройства"
+            placeholder="Имя устройства"
+            value={deviceName}
+            onChange={(e) => { setDeviceName(e.target.value); setDeviceSuccess(false) }}
+          />
+          {deviceError ? <p className="text-sm text-rose-500">{deviceError}</p> : null}
+          {deviceSuccess ? <p className="text-sm text-emerald-600">Имя устройства обновлено</p> : null}
+          <div className="flex justify-end">
+            <Button type="submit" disabled={isSavingDevice}>
+              {isSavingDevice ? 'Сохранение...' : 'Переименовать устройство'}
             </Button>
           </div>
         </form>

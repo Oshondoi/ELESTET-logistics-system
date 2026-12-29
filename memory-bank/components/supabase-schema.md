@@ -1,5 +1,14 @@
 # Supabase Schema
 
+## Request lines and change journal — 25.12.2026
+
+- `supabase/patch_request_service_type_setting.sql`: `fulfillment_settings.request_service_type`, nullable text `production`, `fulfillment` или `transport`. Применён в production.
+- `supabase/patch_request_realtime.sql`: `service_requests`, `service_request_stores`, `service_request_work_drafts` в публикации `supabase_realtime`, replica identity full. Применён в production.
+- `supabase/patch_request_change_journal.sql`: таблицы `site_devices`, `service_request_lines`, `service_request_changes`. Функции `request_line_key`, `rebuild_request_store_payload`, `sync_request_declared_qty`, `migrate_request_lines`, `write_request_lines`, `submit_request_from_lines`. Применён в production.
+- `supabase/patch_request_archive_product_journal.sql`: `request_product_key` и новая версия `write_request_lines`, одна запись журнала на артикул для полей уровня товара. Применён в production после предыдущего патча.
+- Чтение журнала: заявитель с `request_view` или исполнитель с `request_view` при `current_version > 0`. Запись строк: заявитель с `request_create`.
+- `sync_request_declared_qty` меняет только `fulfillment_items.qty_declared`.
+
 ## Request item cost — 25.12.2026
 
 - У строки товара заявки есть поле `cost` внутри JSON. Отдельной колонки SQL нет. Пишется в `service_request_stores.payload.items` и в черновик `service_request_work_drafts`. Это себестоимость заявки, не `products.cost_price` и не `wb_finance_report_costs`.

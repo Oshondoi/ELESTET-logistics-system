@@ -813,6 +813,7 @@ export interface FulfillmentSettings {
   stage_packing: boolean;
   stage_logistics: boolean;
   request_order_number_required?: boolean;
+  request_service_type?: "production" | "fulfillment" | "transport" | null;
   created_at: string;
   updated_at: string;
 }

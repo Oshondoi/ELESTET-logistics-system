@@ -152,7 +152,8 @@ function readDeviceProfile(): DeviceProfile {
   try {
     const saved = JSON.parse(localStorage.getItem(DEVICE_PROFILE_KEY) ?? '{}') as Partial<DeviceProfile>
     return {
-      deviceName: typeof saved.deviceName === 'string' ? saved.deviceName.trim().slice(0, 80) : '',
+      deviceName: (localStorage.getItem('elestet-site-device-name') ?? '').trim()
+        || (typeof saved.deviceName === 'string' ? saved.deviceName.trim().slice(0, 80) : ''),
       scannerModel: typeof saved.scannerModel === 'string' && saved.scannerModel.trim().length <= 200
         ? saved.scannerModel.trim()
         : null,
@@ -666,6 +667,12 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
       let nextSession = data as ScanSession
       writeDeviceProfile(nextProfile)
       setDeviceProfile(nextProfile)
+      try {
+        const { fetchSiteDeviceName, saveSiteDeviceName } = await import('../../lib/siteDevice')
+        if (!(await fetchSiteDeviceName())) await saveSiteDeviceName(nextName)
+      } catch {
+        // Имя сайта сохранится при следующем входе, если таблица устройств уже есть.
+      }
       setSession(nextSession)
       setDeviceNameDialogOpen(false)
       if (!session.device_named && ['active', 'partial', 'submitting'].includes(nextSession.status)) {

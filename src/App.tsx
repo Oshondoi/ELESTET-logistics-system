@@ -22,6 +22,7 @@ import { useMyPermissions } from "./hooks/useMyPermissions";
 import { useRoles } from "./hooks/useRoles";
 import { usePlatformRole } from "./hooks/usePlatformRole";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { fetchSiteDeviceStatus, saveSiteDeviceName } from "./lib/siteDevice";
 import {
   PAGE_ROOTS,
   fbsHref,
@@ -471,11 +472,39 @@ function App() {
   const [profileUserName, setProfileUserName] = useState<string>(
     (session?.user?.user_metadata?.full_name as string) ?? "",
   );
+  const [siteDeviceChecked, setSiteDeviceChecked] = useState(false);
+  const [siteDeviceNameNeeded, setSiteDeviceNameNeeded] = useState(false);
+  const [siteDeviceNameDraft, setSiteDeviceNameDraft] = useState("");
+  const [siteDeviceNameError, setSiteDeviceNameError] = useState("");
+  const [siteDeviceNameSaving, setSiteDeviceNameSaving] = useState(false);
   useEffect(() => {
     setProfileUserName(
       (session?.user?.user_metadata?.full_name as string) ?? "",
     );
   }, [session?.user?.id]);
+  useEffect(() => {
+    if (!session?.user?.email_confirmed_at) {
+      setSiteDeviceChecked(true);
+      setSiteDeviceNameNeeded(false);
+      return;
+    }
+    let cancelled = false;
+    setSiteDeviceChecked(false);
+    void fetchSiteDeviceStatus()
+      .then((status) => {
+        if (cancelled) return;
+        setSiteDeviceNameNeeded(status.available && !status.name);
+        setSiteDeviceChecked(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSiteDeviceNameNeeded(false);
+        setSiteDeviceChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id, session?.user?.email_confirmed_at]);
   const {
     accounts,
     archivedAccounts,
@@ -1179,6 +1208,54 @@ function App() {
     );
   }
 
+  if (session?.user?.email_confirmed_at && !siteDeviceChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4 text-sm text-slate-400">
+        Загрузка…
+      </div>
+    );
+  }
+
+  if (session?.user?.email_confirmed_at && siteDeviceNameNeeded) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+        <form
+          className="w-full max-w-md rounded-3xl bg-white p-8 shadow-xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setSiteDeviceNameSaving(true);
+            setSiteDeviceNameError("");
+            void saveSiteDeviceName(siteDeviceNameDraft)
+              .then(() => {
+                setSiteDeviceNameNeeded(false);
+              })
+              .catch((error) => {
+                setSiteDeviceNameError(error instanceof Error ? error.message : "Не удалось сохранить имя устройства");
+              })
+              .finally(() => setSiteDeviceNameSaving(false));
+          }}
+        >
+          <h1 className="text-xl font-semibold">Назовите это устройство</h1>
+          <p className="mt-2 text-sm text-slate-500">
+            Имя сохранится сразу и будет использоваться на всём сайте. Потом его можно только переименовать в профиле.
+          </p>
+          <input
+            autoFocus
+            type="text"
+            value={siteDeviceNameDraft}
+            onChange={(event) => setSiteDeviceNameDraft(event.target.value)}
+            className="mt-4 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
+            placeholder="Имя устройства"
+          />
+          {siteDeviceNameError ? <p className="mt-2 text-sm text-rose-500">{siteDeviceNameError}</p> : null}
+          <button type="submit" disabled={siteDeviceNameSaving} className="elestet-btn elestet-btn-primary mt-5">
+            {siteDeviceNameSaving ? "Сохранение..." : "Сохранить"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   if (session && !session.user.email_confirmed_at) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
@@ -1405,8 +1482,8 @@ function App() {
                 const days = trialDaysLeft(activeAccount, effectiveOverride);
                 if (days > 3) return null; // не мешаем пока далеко
                 return (
-                  <div className="flex items-center justify-between gap-3 bg-amber-50 px-4 py-2.5 text-xs border-b border-amber-100">
-                    <span className="text-amber-800">
+                  <div className="flex items-center justify-between gap-3 bg-red-50 px-4 py-2.5 text-xs border-b border-red-100">
+                    <span className="text-red-700">
                       ⏳ Пробный период истекает через{" "}
                       <strong>
                         {days} {days === 1 ? "день" : days < 5 ? "дня" : "дней"}
@@ -1415,7 +1492,7 @@ function App() {
                     <button
                       type="button"
                       onClick={() => setActivePage("subscription" as PageKey)}
-                      className="rounded-lg bg-amber-500 px-3 py-1 font-semibold text-white transition hover:bg-amber-600"
+                      className="rounded-lg bg-red-500 px-3 py-1 font-semibold text-white transition hover:bg-red-600"
                     >
                       Выбрать тариф
                     </button>

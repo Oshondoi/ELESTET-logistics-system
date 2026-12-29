@@ -89,9 +89,16 @@ export function getScannerDeviceIdentity(): ScannerDeviceIdentity {
     // Повреждённый локальный профиль не должен блокировать сканирование.
   }
 
+  let siteName = ''
+  try {
+    siteName = (localStorage.getItem('elestet-site-device-name') ?? '').trim()
+  } catch {
+    siteName = ''
+  }
+
   return {
     deviceId: savedDeviceId,
-    deviceName: deviceName || 'Устройство без имени',
+    deviceName: siteName || deviceName || 'Устройство без имени',
     scannerModel,
   }
 }

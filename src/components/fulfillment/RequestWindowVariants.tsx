@@ -278,6 +278,7 @@ const groupProductRows = (storeDrafts: RequestStoreDraft[]): ProductRow[] => {
       }
       existing.sizes.push(sizeRow);
       if (!existing.line.comment && line.comment) existing.line.comment = line.comment;
+      if (!existing.line.priority && line.priority) existing.line.priority = line.priority;
       if (!existing.line.defect && line.defect) existing.line.defect = line.defect;
       if (existing.line.costMissing && !line.costMissing) {
         existing.line.cost = line.cost;
@@ -302,6 +303,7 @@ export function RequestWindowVariants({
   requestUuid,
   workshopOrderNumber,
   serviceTypeLabel,
+  serviceType,
   storeDrafts,
   stores,
   saving,
@@ -312,6 +314,7 @@ export function RequestWindowVariants({
   onClose,
   onSave,
   onSubmit,
+  onArchive,
   onAccept,
   onReject,
   onStoreDraftsChange,
@@ -321,6 +324,7 @@ export function RequestWindowVariants({
   requestUuid?: string;
   workshopOrderNumber?: string;
   serviceTypeLabel?: string;
+  serviceType?: "production" | "fulfillment" | "transport" | null;
   storeDrafts: RequestStoreDraft[];
   stores: Store[];
   saving: boolean;
@@ -331,6 +335,7 @@ export function RequestWindowVariants({
   onClose: () => void;
   onSave: () => void;
   onSubmit: () => void;
+  onArchive: () => void;
   onAccept?: () => void;
   onReject?: () => void;
   onStoreDraftsChange: (drafts: RequestStoreDraft[]) => void;
@@ -350,7 +355,13 @@ export function RequestWindowVariants({
   const [costEditValue, setCostEditValue] = useState("");
   const [costConfirm, setCostConfirm] = useState<{ rowId: string; value: string } | null>(null);
   const [costClearId, setCostClearId] = useState<string | null>(null);
+  const [priorityWidth, setPriorityWidth] = useState(0);
+  const [priorityOpenId, setPriorityOpenId] = useState<string | null>(null);
+  const [priorityConfirm, setPriorityConfirm] = useState<{ rowId: string; value: string } | null>(null);
+  const [priorityClearId, setPriorityClearId] = useState<string | null>(null);
   const costEditRef = useRef<HTMLInputElement>(null);
+  const showPriority = serviceType === "production";
+  const visibleColumns = TABLE_COLUMNS.filter((column) => column.key !== "priority" || showPriority);
   const specDraftRef = useRef("");
   const costTableRef = useRef<HTMLTableElement>(null);
   const requestScrollRef = useRef<HTMLDivElement>(null);
@@ -408,6 +419,62 @@ export function RequestWindowVariants({
     void document.fonts?.ready.then(() => { if (!cancelled) read(); });
     return () => { cancelled = true; };
   }, [rows, costEditId, costEditValue, catalogReady, incoming]);
+  useLayoutEffect(() => {
+    const table = costTableRef.current;
+    if (!table || !showPriority) return;
+    const read = () => {
+      let next = 0;
+      const nodes = Array.from(table.querySelectorAll<HTMLElement>("[data-priority]")).filter((el) => !el.closest("tfoot"));
+      const widths = nodes.map((el) => el.style.width);
+      nodes.forEach((el) => { el.style.width = "auto"; });
+      nodes.forEach((el) => {
+        next = Math.max(next, el.scrollWidth + el.offsetWidth - el.clientWidth);
+      });
+      nodes.forEach((el, index) => { el.style.width = widths[index]; });
+      setPriorityWidth((prev) => (prev === next ? prev : next));
+    };
+    read();
+    let cancelled = false;
+    void document.fonts?.ready.then(() => { if (!cancelled) read(); });
+    return () => { cancelled = true; };
+  }, [rows, showPriority, priorityOpenId, catalogReady, incoming]);
+  useEffect(() => {
+    if (incoming || !showPriority) return;
+    const max = rows.length;
+    const stale = rows.filter((row) => {
+      const value = Number(rowPriority(row));
+      return rowPriority(row) !== "" && (!Number.isInteger(value) || value < 1 || value > max);
+    });
+    if (!stale.length) return;
+    const staleIds = new Set(stale.map((row) => row.id));
+    onStoreDraftsChange(storeDrafts.map((draft) => {
+      let items: ServiceRequestItemDraft[] = [];
+      try {
+        const parsed = JSON.parse(draft.itemsText) as ServiceRequestItemDraft[];
+        if (!Array.isArray(parsed)) return draft;
+        items = parsed;
+      } catch {
+        return draft;
+      }
+      return {
+        ...draft,
+        itemsText: JSON.stringify(items.map((item) => {
+          const row = stale.find((entry) => entry.storeId === draft.storeId && sameProductItem(entry, item));
+          return row && staleIds.has(row.id) ? { ...item, priority: "" } : item;
+        })),
+      };
+    }));
+  }, [rows, incoming, showPriority]);
+  useEffect(() => {
+    if (!priorityOpenId) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-priority-picker]")) return;
+      setPriorityOpenId(null);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [priorityOpenId]);
   const orderTypeLabel = (row: ProductRow) => {
     if (row.line.source === "new") return "Новый";
     if (row.line.source === "catalog") return "Каталог";
@@ -445,6 +512,44 @@ export function RequestWindowVariants({
   };
   const rowHasSpec = (row: ProductRow) => Boolean((row.line.spec || row.sizes.map((item) => item.spec).find(Boolean) || "").trim());
   const rowHasComment = (row: ProductRow) => Boolean((row.line.comment || row.sizes.map((item) => item.comment).find(Boolean) || "").trim());
+  const rowPriority = (row: ProductRow) => row.line.priority.trim();
+  const sameProductItem = (row: ProductRow, item: ServiceRequestItemDraft) => {
+    const barcodes = new Set(row.sizes.map((size) => size.barcode.trim()).filter(Boolean));
+    const identity = [row.line.wbArticle, row.line.sellerArticle, row.line.color].filter(Boolean).join("|");
+    const itemIdentity = [item.wb_article, item.article, item.color].map((value) => String(value ?? "").trim()).filter(Boolean).join("|");
+    return row.line.source === "new"
+      ? item.source === "new" && (item.article ?? "").trim() === row.line.sellerArticle.trim()
+      : item.source !== "new" && ((identity && itemIdentity === identity) || Boolean(item.barcode && barcodes.has(item.barcode)));
+  };
+  const savePriority = (row: ProductRow, value: string) => {
+    if (incoming || !showPriority) return;
+    onStoreDraftsChange(storeDrafts.map((draft) => {
+      if (draft.storeId !== row.storeId) return draft;
+      let items: ServiceRequestItemDraft[] = [];
+      try {
+        const parsed = JSON.parse(draft.itemsText) as ServiceRequestItemDraft[];
+        if (!Array.isArray(parsed)) return draft;
+        items = parsed;
+      } catch {
+        return draft;
+      }
+      return {
+        ...draft,
+        itemsText: JSON.stringify(items.map((item) => sameProductItem(row, item) ? { ...item, priority: value } : item)),
+      };
+    }));
+  };
+  const choosePriority = (row: ProductRow, value: string) => {
+    if (incoming || !showPriority) return;
+    const stored = rowPriority(row);
+    setPriorityOpenId(null);
+    if (value === stored) return;
+    if (!stored) {
+      if (value) savePriority(row, value);
+      return;
+    }
+    setPriorityConfirm({ rowId: row.id, value });
+  };
   const saveCost = (row: ProductRow, raw: string) => {
     if (incoming) return;
     const normalized = raw.trim().replace(",", ".");
@@ -628,7 +733,7 @@ export function RequestWindowVariants({
                       <input type="checkbox" aria-label="Выбрать все строки" checked={allSelected} onChange={(event) => setSelectedIds(event.target.checked ? rows.map((row) => row.id) : [])} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0" />
                     </th>
                   )}
-                  {TABLE_COLUMNS.map((column) => (
+                  {visibleColumns.map((column) => (
                     <th key={column.key} className={`relative bg-slate-50 px-4 py-2.5 text-left text-xs font-medium text-slate-500 ${column.key === "qty" ? "" : "whitespace-nowrap"}`}>
                       {column.key === "cost" ? (
                         <div className="flex flex-col items-center gap-1">
@@ -669,7 +774,7 @@ export function RequestWindowVariants({
                           <input type="checkbox" aria-label="Выбрать строку" checked={selectedIds.includes(row.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-0" />
                         </td>
                       )}
-                      {TABLE_COLUMNS.map((column) => (
+                      {visibleColumns.map((column) => (
                         <td key={column.key} className={column.key === "photo" ? "whitespace-nowrap px-2 py-2" : column.key === "wbArticle" ? "whitespace-nowrap px-4 py-3" : column.key === "subject" ? "whitespace-nowrap px-4 py-3 font-medium text-slate-800" : "whitespace-nowrap px-4 py-3 text-xs text-slate-500"}>
                           {column.key === "photo"
                             ? <PhotoThumb url={row.line.photo || null} previewZIndex={130} />
@@ -786,6 +891,53 @@ export function RequestWindowVariants({
                               ? formatShare(rowDiscrepancy(row), Number(row.line.qty) || 0)
                             : column.key === "defect"
                               ? formatShare(rowDefect(row), Number(row.line.qty) || 0)
+                            : column.key === "priority"
+                              ? (() => {
+                                const stored = rowPriority(row);
+                                const open = priorityOpenId === row.id;
+                                const crossActive = Boolean(stored) && !open;
+                                return (
+                                  <div className="relative flex items-center justify-center gap-1" data-priority-picker="" onClick={(event) => event.stopPropagation()}>
+                                    <span className="relative mx-auto flex w-max shrink-0 items-stretch">
+                                      <button
+                                        type="button"
+                                        data-priority=""
+                                        disabled={incoming || saving}
+                                        onClick={() => { if (!incoming) setPriorityOpenId(open ? null : row.id); }}
+                                        className={`box-border flex min-h-[1.375rem] shrink-0 items-center justify-center whitespace-nowrap rounded border border-slate-200 px-1.5 py-0.5 text-center text-xs leading-4 tabular-nums ${incoming ? "cursor-default" : "hover:border-blue-300"}`}
+                                        style={priorityWidth ? { width: priorityWidth } : undefined}
+                                      >
+                                        {stored}
+                                      </button>
+                                      <span className="pointer-events-none absolute opacity-0">
+                                        <span data-priority="" className="box-border px-1.5 py-0.5 text-xs tabular-nums">000</span>
+                                      </span>
+                                    </span>
+                                    {open && !incoming && (
+                                      <div className="absolute left-1/2 top-full z-30 mt-1 max-h-48 min-w-full -translate-x-1/2 overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                                        <button type="button" className="block w-full px-3 py-1 text-center text-xs text-slate-600 hover:bg-slate-50" onClick={() => choosePriority(row, "")}>Нет</button>
+                                        {Array.from({ length: rows.length }, (_, index) => String(index + 1)).map((value) => (
+                                          <button key={value} type="button" className={`block w-full px-3 py-1 text-center text-xs hover:bg-slate-50 ${value === stored ? "font-semibold text-blue-700" : "text-slate-700"}`} onClick={() => choosePriority(row, value)}>{value}</button>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {!incoming && (
+                                      <button
+                                        type="button"
+                                        title="Очистить приоритет"
+                                        aria-label="Очистить приоритет"
+                                        disabled={saving || !crossActive}
+                                        onClick={() => { if (crossActive) setPriorityClearId(row.id); }}
+                                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${crossActive ? "text-rose-500 hover:bg-rose-50 hover:text-rose-600" : "cursor-not-allowed text-slate-300"} disabled:opacity-50`}
+                                      >
+                                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                          <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+                                        </svg>
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })()
                             : column.key === "spec"
                               ? (() => {
                                 const hasSpec = rowHasSpec(row);
@@ -833,7 +985,7 @@ export function RequestWindowVariants({
                       )}
                     </tr>
                     <tr>
-                      <td className="p-0" colSpan={TABLE_COLUMNS.length + (incoming ? 1 : 3)}>
+                      <td className="p-0" colSpan={visibleColumns.length + (incoming ? 1 : 3)}>
                         <div className="w-0 min-w-full" style={{ display: "grid", gridTemplateRows: isExpanded ? "1fr" : "0fr", transition: "grid-template-rows 220ms ease" }}>
                           <div className={isExpanded && editingSpecId === row.id ? "overflow-visible" : "overflow-hidden"}>
                             <div className="border-t border-slate-100 bg-slate-50/70">
@@ -979,7 +1131,7 @@ export function RequestWindowVariants({
                     <td className="bg-slate-50 px-4 py-3" />
                     <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{formatShare(totalDiscrepancy, totalQty)}</td>
                     <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{formatShare(totalDefect, totalQty)}</td>
-                    <td className="bg-slate-50 px-4 py-3" />
+                    {showPriority && <td className="bg-slate-50 px-4 py-3" />}
                     <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{totalSpec}</td>
                     <td className="whitespace-nowrap bg-slate-50 px-4 py-3 text-sm">{totalComment}</td>
                     {!incoming && <td className="bg-slate-50 px-3 py-2" />}
@@ -992,18 +1144,25 @@ export function RequestWindowVariants({
         </div>
       </div>
       {incoming ? (
-        canDecide ? (
-          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 bg-white px-4 py-3">
-            <button type="button" disabled={saving} onClick={onReject} className="elestet-btn">Отклонить</button>
-            <button type="button" disabled={saving} onClick={onAccept} className="elestet-btn elestet-btn-primary">Принять</button>
-          </div>
-        ) : null
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3">
+          <button type="button" disabled={saving} onClick={onArchive} className="elestet-btn">Архив</button>
+          {canDecide ? (
+            <div className="flex items-center gap-3">
+              <button type="button" disabled={saving} onClick={onReject} className="elestet-btn">Отклонить</button>
+              <button type="button" disabled={saving} onClick={onAccept} className="elestet-btn elestet-btn-primary">Принять</button>
+            </div>
+          ) : null}
+        </div>
       ) : (
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3">
-          <button type="button" disabled={saving} onClick={() => setAddOpen(true)} className="elestet-btn elestet-btn-primary">Добавить товар</button>
           <div className="flex items-center gap-3">
-            <button type="button" disabled={saving} onClick={onSave} className="elestet-btn">Сохранить</button>
-            <button type="button" disabled={saving || !canSubmit} onClick={onSubmit} className="elestet-btn !border-transparent !bg-slate-800 !font-semibold !text-white hover:!bg-slate-900">{submitLabel}</button>
+            <button type="button" disabled={saving} onClick={() => setAddOpen(true)} className="elestet-btn elestet-btn-primary">Добавить товар</button>
+            <button type="button" disabled={saving} onClick={onArchive} className="elestet-btn">Архив</button>
+          </div>
+          <div className="flex items-center gap-3">
+            {submitLabel === "Подтвердить и отправить" ? (
+              <button type="button" disabled={saving || !canSubmit} onClick={onSubmit} className="elestet-btn !border-transparent !bg-slate-800 !font-semibold !text-white hover:!bg-slate-900">{submitLabel}</button>
+            ) : null}
           </div>
         </div>
       )}
@@ -1045,6 +1204,69 @@ export function RequestWindowVariants({
             : [...storeDrafts, nextDraft]);
         }}
       />}
+      {priorityClearId && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setPriorityClearId(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Вы действительно хотите очистить приоритет?
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button type="button" className="elestet-btn" onClick={() => setPriorityClearId(null)}>Нет</button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  const row = rows.find((item) => item.id === priorityClearId);
+                  setPriorityClearId(null);
+                  if (!row) return;
+                  savePriority(row, "");
+                }}
+              >
+                Да
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {priorityConfirm && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/45 p-4"
+          onMouseDown={() => !saving && setPriorityConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-slate-800">
+              Вы действительно хотите изменить приоритет?
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button type="button" className="elestet-btn" onClick={() => setPriorityConfirm(null)}>Нет</button>
+              <button
+                type="button"
+                className="elestet-btn elestet-btn-primary"
+                disabled={saving}
+                onClick={() => {
+                  const row = rows.find((item) => item.id === priorityConfirm.rowId);
+                  const value = priorityConfirm.value;
+                  setPriorityConfirm(null);
+                  if (!row) return;
+                  savePriority(row, value);
+                }}
+              >
+                Да
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {costClearId && (
         <div
           className="fixed inset-0 z-[150] flex items-center justify-center bg-black/45 p-4"

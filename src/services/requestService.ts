@@ -25,6 +25,65 @@ export const getRequestDraftDeviceId = (): string => {
   return created;
 };
 
+const missingRelation = (error: { message?: string } | null) =>
+  /service_request_lines|service_request_changes|site_devices|schema cache|does not exist/i.test(error?.message ?? "");
+
+const hydrateRequestLines = async (rows: ServiceRequest[]): Promise<ServiceRequest[]> => {
+  const ids = rows.map((row) => row.id);
+  if (!ids.length) return rows;
+  const { data, error } = await client()
+    .from("service_request_lines")
+    .select("*")
+    .in("request_id", ids)
+    .order("position");
+  if (error) {
+    if (missingRelation(error)) return rows;
+    throw error;
+  }
+  const byStore = new Map<string, ServiceRequestItemDraft[]>();
+  const requestsWithLines = new Set<string>();
+  (data ?? []).forEach((line: Record<string, unknown>) => {
+    requestsWithLines.add(String(line.request_id));
+    const key = `${line.request_id}|${line.store_id}`;
+    const items = byStore.get(key) ?? [];
+    items.push({
+      barcode: String(line.barcode ?? ""),
+      name: (line.name as string) ?? undefined,
+      article: (line.article as string) ?? undefined,
+      wb_article: (line.wb_article as string) ?? undefined,
+      subject: (line.subject as string) ?? undefined,
+      color: (line.color as string) ?? undefined,
+      size: (line.size as string) ?? undefined,
+      qty: Number(line.qty) || 0,
+      notes: (line.notes as string) ?? undefined,
+      spec: (line.spec as string) ?? undefined,
+      priority: (line.priority as string) ?? undefined,
+      cost: line.cost == null ? null : Number(line.cost),
+      source: line.source === "new" || line.source === "catalog" ? line.source : undefined,
+      photo: (line.photo as string) ?? undefined,
+      photos: Array.isArray(line.photos) ? line.photos as Array<{ mime: string; file_data: string }> : undefined,
+      order_status: (line.order_status as string) ?? undefined,
+      discrepancy: (line.discrepancy as string) ?? undefined,
+      defect: (line.defect as string) ?? undefined,
+      workshop_order_number: (line.workshop_order_number as string) ?? undefined,
+      position: Number(line.position) || 0,
+    });
+    byStore.set(key, items);
+  });
+  return rows.map((row) => ({
+    ...row,
+    stores: (row.stores ?? []).map((store) => ({
+      ...store,
+      payload: {
+        ...store.payload,
+        items: requestsWithLines.has(row.id)
+          ? (byStore.get(`${row.id}|${store.applicant_store_id}`) ?? [])
+          : (store.payload.items ?? []),
+      },
+    })),
+  }));
+};
+
 export const fetchServiceRequests = async (
   accountId: string,
 ): Promise<ServiceRequest[]> => {
@@ -37,12 +96,12 @@ export const fetchServiceRequests = async (
     .is("deleted_at", null)
     .order("created_at", { ascending: false });
   if (error) throw error;
-  return (data ?? []).map((row: ServiceRequest) => ({
+  return hydrateRequestLines((data ?? []).map((row: ServiceRequest) => ({
     ...row,
     stores: (row.stores ?? [])
       .filter((store) => !store.deleted_at)
       .sort((a, b) => a.position - b.position),
-  }));
+  })));
 };
 
 export const fetchArchivedServiceRequests = async (
@@ -57,12 +116,12 @@ export const fetchArchivedServiceRequests = async (
     .not("deleted_at", "is", null)
     .order("deleted_at", { ascending: false });
   if (error) throw error;
-  return (data ?? []).map((row: ServiceRequest) => ({
+  return hydrateRequestLines((data ?? []).map((row: ServiceRequest) => ({
     ...row,
     stores: (row.stores ?? [])
       .filter((store) => !store.deleted_at)
       .sort((a, b) => a.position - b.position),
-  }));
+  })));
 };
 
 export const createServiceRequestDraft = async (
@@ -461,6 +520,18 @@ export const fetchServiceRequestCorrectionDraft = async (
   return (data?.draft ?? {}) as Partial<SaveRequestDraftInput>;
 };
 
+export const fetchServiceRequestWorkDraft = async (
+  requestId: string,
+): Promise<Partial<SaveRequestDraftInput> | null> => {
+  const { data, error } = await client()
+    .from("service_request_work_drafts")
+    .select("draft")
+    .eq("request_id", requestId)
+    .maybeSingle();
+  throwRpc(error);
+  return data ? ((data.draft ?? {}) as Partial<SaveRequestDraftInput>) : null;
+};
+
 export const openServiceRequestWorkDraft = async (
   requestId: string,
   deviceId: string,
@@ -547,12 +618,94 @@ export const fetchRequestNewProductDrafts = async (requestId: string) => {
 };
 
 export const submitServiceRequest = async (requestId: string) => {
+  const deviceId = getRequestDraftDeviceId();
+  const prepared = await client().rpc("submit_request_from_lines", {
+    p_request_id: requestId,
+    p_device_id: deviceId,
+  });
+  if (!prepared.error) return prepared.data as { ok: boolean; version: number };
+  if (!missingRelation(prepared.error) && !/submit_request_from_lines/i.test(prepared.error.message ?? "")) {
+    throwRpc(prepared.error);
+  }
   const { data, error } = await client().rpc("submit_service_request", {
     p_request_id: requestId,
-    p_device_id: getRequestDraftDeviceId(),
+    p_device_id: deviceId,
   });
   throwRpc(error);
   return data as { ok: boolean; version: number };
+};
+
+export type RequestChangeRow = {
+  id: string;
+  created_at: string;
+  actor_name: string;
+  actor_email: string;
+  device_id: string;
+  device_name: string;
+  timezone_offset: string;
+  timezone_name: string;
+  action: "update" | "add" | "delete";
+  field_name: string;
+  old_value: string;
+  new_value: string;
+  wb_article: string;
+  article: string;
+  barcode: string;
+  size: string;
+  qty: string;
+};
+
+export const writeRequestLines = async (
+  requestId: string,
+  stores: SaveRequestDraftInput["stores"],
+  device: { id: string; name: string; timezoneOffset: string; timezoneName: string },
+) => {
+  const { error } = await client().rpc("write_request_lines", {
+    p_request_id: requestId,
+    p_stores: stores,
+    p_device_id: device.id,
+    p_device_name: device.name,
+    p_timezone_offset: device.timezoneOffset,
+    p_timezone_name: device.timezoneName,
+  });
+  if (error && missingRelation(error)) return false;
+  throwRpc(error);
+  return true;
+};
+
+export const fetchRequestChanges = async (requestId: string): Promise<RequestChangeRow[]> => {
+  const { data, error } = await client()
+    .from("service_request_changes")
+    .select("*")
+    .eq("request_id", requestId)
+    .order("created_at", { ascending: false });
+  if (error) {
+    if (missingRelation(error)) return [];
+    throw error;
+  }
+  return collapseRequestChanges((data ?? []) as RequestChangeRow[]);
+};
+
+const collapseRequestChanges = (rows: RequestChangeRow[]) => {
+  const seen = new Set<string>();
+  const next: RequestChangeRow[] = [];
+  rows.forEach((row) => {
+    const productLevel = row.field_name !== "qty";
+    const key = productLevel
+      ? [row.created_at, row.action, row.field_name, row.wb_article, row.article, row.old_value, row.new_value, row.device_id].join("|")
+      : row.id;
+    if (seen.has(key)) return;
+    seen.add(key);
+    next.push(productLevel ? { ...row, barcode: "", size: "" } : row);
+  });
+  return next;
+};
+
+export const migrateRequestLines = async (requestId: string) => {
+  const { error } = await client().rpc("migrate_request_lines", { p_request_id: requestId });
+  if (error && missingRelation(error)) return false;
+  throwRpc(error);
+  return true;
 };
 
 export const acceptServiceRequest = async (
