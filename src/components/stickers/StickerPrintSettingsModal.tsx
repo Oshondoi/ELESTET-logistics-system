@@ -43,6 +43,7 @@ interface Props {
   title: string
   groups: StickerPrintGroupDraft[]
   showColorTabs?: boolean
+  barcodeTabs?: boolean
   allowCreateBundle?: boolean
   applyToAll?: boolean
   isBundle?: boolean
@@ -99,7 +100,7 @@ function chosenColors(group: StickerPrintGroupDraft): string[] {
   return group.availableColors.filter((color) => picked.has(color.toLocaleLowerCase('ru-RU')))
 }
 
-export function StickerPrintSettingsModal({ open, title, groups: initialGroups, showColorTabs = false, allowCreateBundle = false, applyToAll = false, isBundle = false, hasOwnSettings = false, canRemember = true, hideSellerArticle = false, lockWbFields = false, lockSize = false, onClose, onRemember, onPrint, sheets = [], onCreateBundle }: Props) {
+export function StickerPrintSettingsModal({ open, title, groups: initialGroups, showColorTabs = false, barcodeTabs = false, allowCreateBundle = false, applyToAll = false, isBundle = false, hasOwnSettings = false, canRemember = true, hideSellerArticle = false, lockWbFields = false, lockSize = false, onClose, onRemember, onPrint, sheets = [], onCreateBundle }: Props) {
   const [groups, setGroups] = useState<StickerPrintGroupDraft[]>(initialGroups)
   const [activeKey, setActiveKey] = useState(initialGroups[0]?.key ?? '')
   const [isRemembering, setIsRemembering] = useState(false)
@@ -129,9 +130,12 @@ export function StickerPrintSettingsModal({ open, title, groups: initialGroups, 
 
   const activeIndex = Math.max(0, groups.findIndex((group) => group.key === activeKey))
   const group = groups[activeIndex]
-  const selectedCount = useMemo(() => groups.reduce((sum, item) => sum + item.sizes.filter((size) => size.checked).length, 0), [groups])
+  const allSelectedCount = useMemo(() => groups.reduce((sum, item) => sum + item.sizes.filter((size) => size.checked).length, 0), [groups])
 
   if (!open || !group) return null
+
+  const printGroups = barcodeTabs ? [group] : groups
+  const selectedCount = barcodeTabs ? group.sizes.filter((size) => size.checked).length : allSelectedCount
 
   const patchGroup = (patch: Partial<StickerPrintGroupDraft>) => {
     setGroups((current) => current.map((item, index) => index === activeIndex ? { ...item, ...patch } : item))
@@ -146,7 +150,7 @@ export function StickerPrintSettingsModal({ open, title, groups: initialGroups, 
   const remember = async (action: 'product' | 'all' | 'release-own' | 'release-all') => {
     setIsRemembering(true)
     setRememberError(null)
-    try { await onRemember(groups, action) }
+    try { await onRemember(printGroups, action) }
     catch (error) { setRememberError(error instanceof Error ? error.message : 'Не удалось сохранить настройки') }
     finally { setIsRemembering(false) }
   }
@@ -174,6 +178,20 @@ export function StickerPrintSettingsModal({ open, title, groups: initialGroups, 
                 {item.color || 'Без цвета'} · {item.article || item.label}
               </button>
             ))}
+          </div>
+        )}
+
+        {barcodeTabs && groups.length > 1 && (
+          <div className="shrink-0 border-b border-slate-100 px-6 py-3">
+            <p className="mb-2 text-xs text-slate-500">Этот GTIN связан с несколькими баркодами. Вся операция напечатается с баркодом открытой вкладки.</p>
+            <div className="flex gap-2 overflow-x-auto">
+              {groups.map((item) => (
+                <button key={item.key} type="button" title={item.label} onClick={() => { setActiveKey(item.key); setColorListOpen(false) }} className={`max-w-72 shrink-0 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${item.key === group.key ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                  <span className="block truncate">{item.label}</span>
+                  <span className={`block truncate font-mono text-xs ${item.key === group.key ? 'text-blue-100' : 'text-slate-500'}`}>{[item.sizes[0]?.size, item.sizes[0]?.barcode].filter(Boolean).join(' · ')}</span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -330,7 +348,7 @@ export function StickerPrintSettingsModal({ open, title, groups: initialGroups, 
             {canRemember && !isBundle && applyToAll && <button type="button" disabled={isRemembering} onClick={() => void remember('release-all')} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">Выключить для всех</button>}
             {canRemember && !isBundle && hasOwnSettings && <button type="button" disabled={isRemembering} onClick={() => void remember('release-own')} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">Выключить свою</button>}
             {allowCreateBundle && onCreateBundle && <button type="button" disabled={selectedCount === 0} onClick={() => onCreateBundle(groupsToStickers(groups))} className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm font-medium text-violet-700 disabled:opacity-40">Создать набор</button>}
-            <button type="button" disabled={selectedCount === 0} onClick={() => onPrint(groupsToStickers(groups), sheetId)} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-40">Печать</button>
+            <button type="button" disabled={selectedCount === 0} onClick={() => onPrint(groupsToStickers(printGroups), sheetId)} className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-40">Печать</button>
           </div>
         </div>
       </div>

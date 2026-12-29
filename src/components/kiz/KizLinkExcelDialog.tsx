@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Modal } from '../ui/Modal'
 import { kizSizeRows, saveKizBarcodeLink, type KizBarcodeLink, type KizGtinCard, type KizWbProduct } from '../../services/kizLinkService'
-import { downloadKizLinkTemplate, parseKizLinkExcel, planKizLinkWrites, type KizLinkExcelRow } from '../../lib/kizLinkExcel'
+import { downloadKizLinkTemplate, parseKizLinkExcel, planKizLinkWrites, sharedGtinBarcodes, type KizLinkExcelRow } from '../../lib/kizLinkExcel'
 
 function zeroNote(row: KizLinkExcelRow) {
   const added = row.gtin.length - (row.sourceGtin ?? row.gtin).length
@@ -36,38 +36,35 @@ export function KizLinkExcelDialog({
   const currentLinks = links.map((link) => ({ barcode: link.wb_barcode, gtin: link.gtin }))
   const rowErrors = [...parseErrors]
   const barcodeRows = new Map<string, number>()
-  const gtinRows = new Map<string, number>()
-  let validRows: KizLinkExcelRow[] = []
+  const validRows: KizLinkExcelRow[] = []
   for (const row of rows) {
     const found: string[] = []
     if (!knownBarcodes.has(row.barcode)) found.push(`Строка ${row.sourceRow}: в базе этого магазина не найден товар с баркодом ${row.barcode}.`)
     if (!knownGtins.has(row.gtin)) found.push(`Строка ${row.sourceRow}: в базе этого магазина не найден товар Teksher с GTIN ${row.gtin}.${row.sourceGtin ? ` ${zeroNote(row)}` : ''}`)
     if (found.length === 0) {
       const barcodeRow = barcodeRows.get(row.barcode)
-      const gtinRow = gtinRows.get(row.gtin)
       if (barcodeRow) found.push(`Строка ${row.sourceRow}: баркод ${row.barcode} уже указан в строке ${barcodeRow}.`)
-      if (gtinRow) found.push(`Строка ${row.sourceRow}: GTIN ${row.gtin} уже указан в строке ${gtinRow}.`)
     }
     if (found.length > 0) {
       rowErrors.push(...found)
       continue
     }
     barcodeRows.set(row.barcode, row.sourceRow)
-    gtinRows.set(row.gtin, row.sourceRow)
     validRows.push(row)
   }
-  const holder = new Map(currentLinks.map((link) => [link.gtin, link.barcode]))
-  for (;;) {
-    const nextByBarcode = new Map(validRows.map((row) => [row.barcode, row.gtin]))
-    const conflicted = validRows.filter((row) => {
-      const owner = holder.get(row.gtin)
-      return Boolean(owner && owner !== row.barcode && !nextByBarcode.has(owner))
-    })
-    if (conflicted.length === 0) break
-    for (const row of conflicted) rowErrors.push(`Строка ${row.sourceRow}: GTIN ${row.gtin} уже связан с баркодом ${holder.get(row.gtin)}. Сначала снимите ту связку.`)
-    validRows = validRows.filter((row) => !conflicted.includes(row))
-  }
   const plan = planKizLinkWrites(validRows, currentLinks)
+  const changedGtins = new Set(plan.order.map((row) => row.gtin))
+  const sharedNotes = [...sharedGtinBarcodes(validRows, currentLinks)]
+    .filter(([gtin]) => changedGtins.has(gtin))
+    .map(([gtin, barcodes]) => {
+      const inFile = barcodes.flatMap((barcode) => barcodeRows.has(barcode) ? [barcodeRows.get(barcode) as number] : []).sort((a, b) => a - b)
+      const inBase = barcodes.filter((barcode) => !barcodeRows.has(barcode))
+      const parts = [
+        inFile.length > 1 ? `повторяется в строках ${inFile.join(', ')}` : `указан в строке ${inFile[0]}`,
+        inBase.length > 0 ? `уже связан с баркодом ${inBase.join(', ')}` : '',
+      ].filter(Boolean)
+      return `GTIN ${gtin} ${parts.join(' и ')}.`
+    })
   const rowNumber = (message: string) => Number(/^Строка (\d+):/.exec(message)?.[1] ?? 0)
   rowErrors.sort((a, b) => rowNumber(a) - rowNumber(b))
   const errorRowCount = new Set(rowErrors.map(rowNumber)).size
@@ -172,6 +169,15 @@ export function KizLinkExcelDialog({
             <p className="font-bold">GTIN дополнен нулями</p>
             <ul className="mt-1 max-h-40 list-disc space-y-1 overflow-y-auto pl-5">
               {paddedRows.map((row) => <li key={row.sourceRow}>Строка {row.sourceRow}: {zeroNote(row)} Итог: {row.gtin}.</li>)}
+            </ul>
+          </div>
+        )}
+        {validRows.length > 0 && messages.length === 0 && sharedNotes.length > 0 && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <p className="font-bold">GTIN повторяется</p>
+            <p className="mt-1 text-xs">Эти строки будут связаны. Один GTIN можно привязать к нескольким баркодам.</p>
+            <ul className="mt-1 max-h-40 list-disc space-y-1 overflow-y-auto pl-5">
+              {sharedNotes.map((note) => <li key={note}>{note}</li>)}
             </ul>
           </div>
         )}

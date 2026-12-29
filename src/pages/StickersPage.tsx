@@ -10,7 +10,7 @@ import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
 import { downloadStickerPdf, previewStickerPdf } from '../lib/stickerPdf'
 import { goodsFromSticker, openPdfTab, pagesToPdf, renderSheet, renderSystemCombined, type LabelTemplate } from '../lib/labelSheet'
-import { fetchLabelTemplates, linkedBarcode } from '../services/labelTemplateService'
+import { fetchLabelTemplates, linkedBarcodes } from '../services/labelTemplateService'
 import type { PrintCode } from '../services/kizCacheService'
 import { LabelConstructor } from '../components/stickers/LabelConstructor'
 import { generateEAN13 } from '../lib/ean13'
@@ -408,6 +408,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     title: string
     groups: StickerPrintGroupDraft[]
     showColorTabs: boolean
+    barcodeTabs?: boolean
     allowCreateBundle: boolean
     isBundle: boolean
     templateList?: LabelTemplate[]
@@ -689,6 +690,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     options: {
       title?: string
       showColorTabs?: boolean
+      barcodeTabs?: boolean
       startUnchecked?: boolean
       allowCreateBundle?: boolean
       isBundle?: boolean
@@ -706,6 +708,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
       title: options.title ?? 'Настройка печати',
       groups: options.groups ?? buildPrintGroups(templates, options.startUnchecked, isBundle),
       showColorTabs: Boolean(options.showColorTabs),
+      barcodeTabs: Boolean(options.barcodeTabs),
       allowCreateBundle: Boolean(options.allowCreateBundle),
       isBundle,
       templateList: options.templateList,
@@ -716,54 +719,67 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
     })
   }
 
-  const openKizCombinedPrint = async (storeId: string, gtin: string, codes: PrintCode[]) => {
-    const barcode = await linkedBarcode(storeId, gtin)
-    if (!barcode) {
+  const openKizCombinedPrint = async (storeId: string, gtin: string, codes: PrintCode[], kizTemplate?: LabelTemplate) => {
+    const barcodes = await linkedBarcodes(storeId, gtin)
+    if (barcodes.length === 0) {
       showToast('Сначала свяжите штрихкод товара с этим GTIN. Кнопка «Связать» на вкладке КИЗы.', 'error')
       return
     }
-    const key = barcode.replace(/\D/g, '')
     let products = storeId === selectedStoreId ? importProducts : []
     if (products.length === 0) products = await fetchProducts(storeId, { raw: true })
-    const product = products.find((item) => getSizeRowsImp(item).some((row) => row.barcode !== '—' && row.barcode.replace(/\D/g, '') === key))
-    const row = product ? getSizeRowsImp(product).find((item) => item.barcode !== '—' && item.barcode.replace(/\D/g, '') === key) : undefined
-    if (!product || !row) {
+    const store = stores.find((item) => item.id === storeId)
+    const groups: StickerPrintGroupDraft[] = []
+    for (const barcode of barcodes) {
+      const key = barcode.replace(/\D/g, '')
+      const product = products.find((item) => getSizeRowsImp(item).some((row) => row.barcode !== '—' && row.barcode.replace(/\D/g, '') === key))
+      const row = product ? getSizeRowsImp(product).find((item) => item.barcode !== '—' && item.barcode.replace(/\D/g, '') === key) : undefined
+      if (!product || !row) continue
+      const sizeSticker: StickerTemplate = {
+        id: row.rowKey,
+        account_id: '',
+        barcode: row.barcode,
+        name: importCustomNames.get(product.id) ?? product.name ?? product.vendor_code ?? row.barcode,
+        composition: product.composition ?? null,
+        article: String(product.nm_id),
+        seller_article: product.vendor_code,
+        brand: product.brand ?? null,
+        size: row.techSize !== '—' ? row.techSize : null,
+        color: product.color ?? null,
+        supplier: store?.supplier_full ?? store?.supplier ?? null,
+        supplier_address: store?.address ?? null,
+        production_date: globalProductionDate || null,
+        country: product.country ?? store?.country ?? '',
+        copies: 1,
+        icon_wash: globalIcons.wash,
+        icon_iron: globalIcons.iron,
+        icon_no_bleach: globalIcons.no_bleach,
+        icon_no_tumble_dry: globalIcons.no_tumble_dry,
+        icon_dry_clean: globalIcons.dry_clean,
+        icon_eac: globalIcons.eac,
+        created_at: '',
+        store_id: storeId,
+        product_id: product.id,
+        nm_id: product.nm_id,
+        available_colors: getWbColors(product.color),
+    }
+    const [draft] = buildPrintGroups([sizeSticker])
+    if (!draft) continue
+    groups.push({
+      ...draft,
+      key: `barcode:${row.barcode}`,
+      label: [draft.name, product.vendor_code].filter(Boolean).filter((value, index, list) => list.indexOf(value) === index).join(' · ') || row.barcode,
+    })
+    }
+    if (groups.length === 0) {
       showToast('Штрихкод этой связки не найден в импорте WB этого магазина.', 'error')
       return
     }
-    const store = stores.find((item) => item.id === storeId)
-    const sizeSticker: StickerTemplate = {
-      id: row.rowKey,
-      account_id: '',
-      barcode: row.barcode,
-      name: importCustomNames.get(product.id) ?? product.name ?? product.vendor_code ?? row.barcode,
-      composition: product.composition ?? null,
-      article: String(product.nm_id),
-      seller_article: product.vendor_code,
-      brand: product.brand ?? null,
-      size: row.techSize !== '—' ? row.techSize : null,
-      color: product.color ?? null,
-      supplier: store?.supplier_full ?? store?.supplier ?? null,
-      supplier_address: store?.address ?? null,
-      production_date: globalProductionDate || null,
-      country: product.country ?? store?.country ?? '',
-      copies: 1,
-      icon_wash: globalIcons.wash,
-      icon_iron: globalIcons.iron,
-      icon_no_bleach: globalIcons.no_bleach,
-      icon_no_tumble_dry: globalIcons.no_tumble_dry,
-      icon_dry_clean: globalIcons.dry_clean,
-      icon_eac: globalIcons.eac,
-      created_at: '',
-      store_id: storeId,
-      product_id: product.id,
-      nm_id: product.nm_id,
-      available_colors: getWbColors(product.color),
-    }
-    openPrintSettings([sizeSticker], {
-      title: 'Настройка печати',
-      templateList: combinedTemplates,
-      hideSellerArticle: true,
+    openPrintSettings([], {
+      title: kizTemplate ? `Настройка печати · ${kizTemplate.name}` : 'Настройка печати',
+      groups,
+      barcodeTabs: true,
+      templateList: kizTemplate ? [] : combinedTemplates,
+      hideSellerArticle: !kizTemplate,
       lockWbFields: true,
       lockSize: true,
       onPrint: (configured) => {
@@ -773,15 +789,17 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
           preview?.close()
           return
         }
-        const template = printSheetRef.current
-        const goods = goodsFromSticker({ ...source, show_seller_article: false })
+        const template = kizTemplate ?? printSheetRef.current
+        const goods = goodsFromSticker(kizTemplate ? source : { ...source, show_seller_article: false })
         const copies = Math.max(1, source.copies || 1)
         try {
           const pages: HTMLCanvasElement[] = []
           for (const code of codes) {
             for (let copy = 0; copy < copies; copy += 1) {
               const page = { goods, code, number: pages.length + 1 }
-              const blocks = template?.blocks.filter((block) => block.type !== 'sellerArticle') ?? []
+              const blocks = kizTemplate
+                ? kizTemplate.blocks
+                : template?.blocks.filter((block) => block.type !== 'sellerArticle') ?? []
               pages.push(template
                 ? renderSheet({ size: template.size, blocks }, page).canvas
                 : renderSystemCombined(page))
@@ -1059,6 +1077,7 @@ export const StickersPage = ({ stickers, bundles, stores, selectedStoreId, activ
           title={printSetup.title}
           groups={printSetup.groups}
           showColorTabs={printSetup.showColorTabs}
+          barcodeTabs={printSetup.barcodeTabs}
           allowCreateBundle={printSetup.allowCreateBundle}
           applyToAll={printPreferences.apply_to_all}
           isBundle={printSetup.isBundle}

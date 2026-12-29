@@ -1,5 +1,11 @@
 # Supabase Schema
 
+## Shared GTIN links — 29.12.2026
+
+- `supabase/patch_kiz_shared_gtin.sql`: удалён уникальный индекс `fulfillment_product_gtin_links_one_active_gtin`. Из `guard_kiz_barcode_gtin_link` и `set_kiz_barcode_gtin_link` убрана проверка, что GTIN уже связан с другим баркодом. Применён в production.
+- Индекс `fulfillment_product_gtin_links_one_active_barcode` остаётся: у баркода один активный GTIN.
+- Очистка всех связок использует существующую `clear_kiz_barcode_gtin_link`. Отдельного SQL для неё нет.
+
 ## Request lines and change journal — 25.12.2026
 
 - `supabase/patch_request_service_type_setting.sql`: `fulfillment_settings.request_service_type`, nullable text `production`, `fulfillment` или `transport`. Применён в production.

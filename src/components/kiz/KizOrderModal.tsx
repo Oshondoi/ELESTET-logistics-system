@@ -13,6 +13,7 @@ import {
 } from '../../services/kizLinkService'
 
 export type KizOrderLine = {
+  key: string
   gtin: string
   quantity: number
   label: string
@@ -20,6 +21,7 @@ export type KizOrderLine = {
 }
 
 const MAX_CODES = 5000
+const DIRECT_KEY = 'direct'
 
 function readQuantity(raw: string): { skip: boolean; value: number | null; error: string | null } {
   const text = raw.trim()
@@ -112,6 +114,7 @@ export function KizOrderModal({
         if (quantity.error) problems.push(`${product.vendor_code || product.nm_id}, размер ${row.techSize}: ${quantity.error}`)
         if (quantity.value) {
           lines.push({
+            key: row.rowKey,
             gtin,
             quantity: quantity.value,
             label: `${product.name || 'Товар'} · ${row.techSize}`,
@@ -127,22 +130,14 @@ export function KizOrderModal({
     if (!typed && !direct.skip) problems.push('Для ручного заказа укажите GTIN.')
     if (typed.length >= 8 && direct.value) {
       lines.push({
+        key: DIRECT_KEY,
         gtin: typed.padStart(14, '0'),
         quantity: direct.value,
         label: `GTIN ${typed.padStart(14, '0')}`,
         group: cardByGtin.get(typed.padStart(14, '0'))?.product_group_code ?? null,
       })
     }
-    const seen = new Set<string>()
-    const unique = lines.filter((line) => {
-      if (seen.has(line.gtin)) {
-        problems.push(`GTIN ${line.gtin} указан дважды. Оставьте одно количество.`)
-        return false
-      }
-      seen.add(line.gtin)
-      return true
-    })
-    return { lines: unique, problems }
+    return { lines, problems }
   }, [selected, quantities, directGtin, directQty, linkByBarcode, cardByGtin])
 
   const groups = new Map<string, number>()
@@ -164,7 +159,7 @@ export function KizOrderModal({
             {Array.from(groups.entries()).map(([group, amount]) => (
               <p key={group}>Группа {group}: {amount} кодов</p>
             ))}
-            <p>Каждый GTIN уйдёт отдельной операцией.</p>
+            <p>Каждая строка уйдёт отдельной операцией.</p>
           </div>
           <div className="flex shrink-0 gap-2">
             <button type="button" onClick={onClose} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">
@@ -178,16 +173,10 @@ export function KizOrderModal({
                   const done = new Set(result.ok)
                   setQuantities((current) => {
                     const next = { ...current }
-                    selected.forEach((product) => {
-                      kizSizeRows(product).forEach((row) => {
-                        const gtin = linkByBarcode.get(row.barcode)
-                        if (gtin && done.has(gtin)) delete next[row.rowKey]
-                      })
-                    })
+                    done.forEach((key) => { delete next[key] })
                     return next
                   })
-                  const typed = directGtin.replace(/\D/g, '').padStart(directGtin ? 14 : 0, '0')
-                  if (typed && done.has(typed)) setDirectQty('')
+                  if (done.has(DIRECT_KEY)) setDirectQty('')
                 })
               }}
               className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"

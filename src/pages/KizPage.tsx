@@ -120,7 +120,7 @@ interface KizPageProps {
   canManage?: boolean
   canManageLinks?: boolean
   canDisconnectTeksher?: boolean
-  onCombinedPrint?: (storeId: string, gtin: string, codes: PrintCode[]) => Promise<void>
+  onCombinedPrint?: (storeId: string, gtin: string, codes: PrintCode[], kizTemplate?: import('../lib/labelSheet').LabelTemplate) => Promise<void>
 }
 
 // ── Утилиты ───────────────────────────────────────────────────────────────────
@@ -1078,7 +1078,7 @@ export const KizPage = ({ stores, selectedStoreId, accountShortId, onStoreChange
         }
         const product = data?.product as unknown as EmissionProduct | undefined
         const group = product?.productGroupName || product?.extension
-        ok.push(line.gtin)
+        ok.push(line.key)
         ordered.push(`${line.label}${group ? `, ${group}` : ''}`)
       }
       if (ordered.length > 0) setEmitSuccess(`Заказано: ${ordered.join('; ')}. Уже принятые строки повторно не отправляем.`)

@@ -420,6 +420,49 @@ export async function saveKizBarcodeLink(storeId: string, barcode: string, gtin:
   if (error) throw new Error(kizLinkError(error))
 }
 
+export async function verifyCurrentUserPassword(password: string): Promise<void> {
+  const client = db()
+  const { data } = await client.auth.getUser()
+  const email = data?.user?.email
+  if (!email) throw new Error('Не удалось определить пользователя. Войдите снова.')
+  const { error } = await client.auth.signInWithPassword({ email, password })
+  if (error) {
+    if (error.status === 429) throw new Error('Слишком много попыток. Подождите немного и повторите.')
+    throw new Error('Неверный пароль.')
+  }
+}
+
+export async function clearAllKizBarcodeLinks(storeId: string, onProgress?: (done: number, total: number) => void): Promise<number> {
+  const client = db()
+  const barcodes: string[] = []
+  for (let from = 0; from < 100000; from += 1000) {
+    const { data, error } = await client.from('fulfillment_product_gtin_links')
+      .select('wb_barcode')
+      .eq('store_id', storeId)
+      .eq('active', true)
+      .order('wb_barcode')
+      .range(from, from + 999)
+    if (error) throw new Error('Не удалось загрузить связки баркодов.')
+    const rows = (data ?? []) as Array<{ wb_barcode: string }>
+    rows.forEach((row) => barcodes.push(row.wb_barcode))
+    if (rows.length < 1000) break
+  }
+  let done = 0
+  onProgress?.(done, barcodes.length)
+  for (let index = 0; index < barcodes.length; index += 10) {
+    const part = barcodes.slice(index, index + 10)
+    const results = await Promise.allSettled(part.map((barcode) => clearKizBarcodeLink(storeId, barcode)))
+    done += results.filter((result) => result.status === 'fulfilled').length
+    onProgress?.(done, barcodes.length)
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failed) {
+      const reason = failed.reason instanceof Error ? failed.reason.message : 'Не удалось снять связку.'
+      throw new Error(`Снято связок: ${done} из ${barcodes.length}. ${reason}`)
+    }
+  }
+  return done
+}
+
 export async function clearKizBarcodeLink(storeId: string, barcode: string): Promise<void> {
   const client = db()
   const { error } = await client.rpc('clear_kiz_barcode_gtin_link', {

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { buildKizPages, downloadKizCsv } from '../../lib/kizLabel'
 import { openPdfTab, pagesToPdf, renderSheet, renderSystemCombined, type LabelTemplate } from '../../lib/labelSheet'
 import { fetchLabelGoods, resolvePrintCodes, type PrintCode } from '../../services/kizCacheService'
-import { fetchLabelTemplates, goodsForPrint } from '../../services/labelTemplateService'
+import { fetchLabelTemplates, goodsForPrint, linkedBarcodes } from '../../services/labelTemplateService'
 
 type PrintKind = 'csv' | 'kiz' | 'combined'
 
@@ -32,7 +32,7 @@ export function KizOperationPrint({
   product: Record<string, unknown> | null
   expectedCount?: number
   enabled?: boolean
-  onCombinedPrint?: (storeId: string, gtin: string, codes: PrintCode[]) => Promise<void>
+  onCombinedPrint?: (storeId: string, gtin: string, codes: PrintCode[], kizTemplate?: LabelTemplate) => Promise<void>
   onError: (message: string) => void
   onDone: (message: string) => void
 }) {
@@ -40,7 +40,7 @@ export function KizOperationPrint({
   const menuRef = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<{ top: number; left: number } | null>(null)
-  const [choice, setChoice] = useState<{ kind: 'kiz' | 'combined'; codes: PrintCode[]; options: LabelTemplate[]; ready: boolean } | null>(null)
+  const [choice, setChoice] = useState<{ kind: 'kiz' | 'combined'; codes: PrintCode[]; options: LabelTemplate[]; ready: boolean; sharedGtin?: boolean } | null>(null)
   const choiceTicket = useRef(0)
 
   const openMenu = () => {
@@ -177,7 +177,11 @@ export function KizOperationPrint({
         onError('В этой операции нет кодов для печати.')
         return
       }
-      setChoice({ kind, codes, options: templates.filter((item) => item.mode === kind), ready: true })
+      const options = templates.filter((item) => item.mode === kind)
+      const sharedGtin = kind === 'kiz' && Boolean(onCombinedPrint) && options.length > 0
+        && (await linkedBarcodes(storeId, gtin || codes[0]?.gtin || '').catch(() => [] as string[])).length > 1
+      if (choiceTicket.current !== ticket) return
+      setChoice({ kind, codes, options, ready: true, sharedGtin })
     } catch (reason) {
       if (choiceTicket.current !== ticket) return
       setChoice(null)
@@ -190,6 +194,18 @@ export function KizOperationPrint({
   const choose = async (template: LabelTemplate | null) => {
     if (!choice?.ready) return
     const current = choice
+    if (template && current.kind === 'kiz' && current.sharedGtin && onCombinedPrint) {
+      setChoice(null)
+      setBusy(true)
+      try {
+        await onCombinedPrint(storeId, gtin || current.codes[0]?.gtin || '', current.codes, template)
+      } catch (reason) {
+        onError(reason instanceof Error ? reason.message : 'Не удалось подготовить печать.')
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
     const preview = window.open('', '_blank')
     setChoice(null)
     setBusy(true)

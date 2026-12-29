@@ -141,24 +141,32 @@ function gtinKey(value: string): string {
   return digits ? digits.padStart(14, '0') : ''
 }
 
-export async function linkedBarcode(storeId: string, gtin: string): Promise<string> {
+export async function linkedBarcodes(storeId: string, gtin: string): Promise<string[]> {
   const wanted = gtinKey(gtin)
-  if (!storeId || !wanted) return ''
+  if (!storeId || !wanted) return []
   const client = db()
+  const found = new Set<string>()
   for (let from = 0; from < 100000; from += 1000) {
     const { data, error } = await client
       .from('fulfillment_product_gtin_links')
       .select('gtin,wb_barcode')
       .eq('store_id', storeId)
       .eq('active', true)
+      .order('wb_barcode')
       .range(from, from + 999)
     if (error) throw new Error('Не удалось прочитать связку штрихкода.')
     const rows = (data ?? []) as Array<{ gtin?: string | null; wb_barcode?: string | null }>
-    const hit = rows.find((row) => gtinKey(String(row.gtin ?? '')) === wanted && String(row.wb_barcode ?? '').trim())
-    if (hit?.wb_barcode) return String(hit.wb_barcode).trim()
+    rows.forEach((row) => {
+      const barcode = String(row.wb_barcode ?? '').trim()
+      if (barcode && gtinKey(String(row.gtin ?? '')) === wanted) found.add(barcode)
+    })
     if (rows.length < 1000) break
   }
-  return ''
+  return [...found]
+}
+
+export async function linkedBarcode(storeId: string, gtin: string): Promise<string> {
+  return (await linkedBarcodes(storeId, gtin))[0] ?? ''
 }
 
 export async function goodsForPrint(storeId: string, gtin: string, product: Record<string, unknown> | null): Promise<{ goods: SheetGoods; linked: boolean }> {

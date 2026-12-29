@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom'
 import { Modal } from '../ui/Modal'
 import { PhotoThumb } from '../ui/PhotoThumb'
 import { KizLinkExcelDialog } from './KizLinkExcelDialog'
-import { planKizLinkWrites } from '../../lib/kizLinkExcel'
+import { KizLinkClearAllDialog } from './KizLinkClearAllDialog'
+import { showToast } from '../ui/Toast'
+import { planKizLinkWrites, sharedGtinBarcodes } from '../../lib/kizLinkExcel'
 import {
   clearKizBarcodeLink,
   fetchKizOrderSources,
@@ -197,6 +199,7 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
   const [openGtinBarcode, setOpenGtinBarcode] = useState<string | null>(null)
   const [pending, setPending] = useState<Record<string, string | null>>({})
   const [excelOpen, setExcelOpen] = useState(false)
+  const [clearAllOpen, setClearAllOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [catalogReady, setCatalogReady] = useState(false)
@@ -240,6 +243,7 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
     setOpenGtinBarcode(null)
     setPending({})
     setExcelOpen(false)
+    setClearAllOpen(false)
     void reload().catch((loadFailure: unknown) => {
       if (!active) return
       setCatalogReady(true)
@@ -287,6 +291,7 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
     .map((link) => ({ barcode: link.wb_barcode, gtin: link.gtin }))
   const linkPlan = planKizLinkWrites(desired, currentLinks)
   const hasEdits = clears.length > 0 || linkPlan.order.length > 0
+  const sharedNotes = [...sharedGtinBarcodes(linkPlan.order, currentLinks)].map(([gtin, barcodes]) => `GTIN ${gtin} будет связан с несколькими баркодами: ${barcodes.join(', ')}.`)
 
   async function applyPending() {
     if (!canManage || saving || !hasEdits || linkPlan.errors.length > 0) return
@@ -337,15 +342,20 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
         footer={(
           <div className="flex items-center justify-between gap-3">
             {canManage ? (
-              <button type="button" onClick={() => setExcelOpen(true)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700">
-                Действия с Excel
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <path d="M14 2v6h6" />
-                  <path d="m8 13 4 5M12 13l-4 5" />
-                  <path d="M15 13h2M15 16h2M15 19h2" />
-                </svg>
-              </button>
+              <div className="flex flex-wrap items-center gap-1">
+                <button type="button" onClick={() => setExcelOpen(true)} className="flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700">
+                  Действия с Excel
+                  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <path d="M14 2v6h6" />
+                    <path d="m8 13 4 5M12 13l-4 5" />
+                    <path d="M15 13h2M15 16h2M15 19h2" />
+                  </svg>
+                </button>
+                <button type="button" disabled={!catalogReady || saving || links.length === 0} onClick={() => setClearAllOpen(true)} className="flex h-10 items-center rounded-xl px-3 text-sm font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40 disabled:hover:bg-transparent">
+                  Очистить все связки
+                </button>
+              </div>
             ) : <span />}
             <div className="flex gap-2">
               <button type="button" onClick={() => setOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">Закрыть</button>
@@ -359,10 +369,11 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
         )}
       >
         <div className="flex min-h-0 flex-1 flex-col">
-          {(error || linkPlan.errors.length > 0 || !canManage || (catalogReady && (products.length === 0 || gtins.length === 0))) && (
+          {(error || linkPlan.errors.length > 0 || sharedNotes.length > 0 || !canManage || (catalogReady && (products.length === 0 || gtins.length === 0))) && (
             <div className="shrink-0 space-y-2 border-b border-slate-100 px-4 py-3">
               {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
               {linkPlan.errors.length > 0 && <div className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{linkPlan.errors.map((problem) => <p key={problem}>{problem}</p>)}</div>}
+              {sharedNotes.length > 0 && <div className="max-h-32 overflow-y-auto rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{sharedNotes.map((note) => <p key={note}>{note}</p>)}</div>}
               {!canManage && <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-500">Менять связку может владелец, администратор или сотрудник с правом «Связка баркода и GTIN».</p>}
               {catalogReady && !error && products.length === 0 && <p className="text-sm text-slate-500">В этом магазине нет товаров WB. Сначала обновите их на странице товаров.</p>}
               {catalogReady && !error && gtins.length === 0 && <p className="text-sm text-slate-500">В базе нет товаров Teksher. Сначала нажмите «Обновить» на вкладке «Товары (GTIN)».</p>}
@@ -508,6 +519,22 @@ export function KizLinkCard({ storeId, canManage, onOrder }: { storeId: string; 
           links={links}
           onClose={() => setExcelOpen(false)}
           onApplied={async () => { setPending({}); await reload() }}
+        />
+      )}
+      {clearAllOpen && canManage && (
+        <KizLinkClearAllDialog
+          storeId={storeId}
+          count={links.length}
+          onClose={() => setClearAllOpen(false)}
+          onPartial={async () => { setPending({}); await reload() }}
+          onCleared={async (cleared) => {
+            setPending({})
+            setOpenGtinBarcode(null)
+            setGtinQuery('')
+            setClearAllOpen(false)
+            showToast(`Связки очищены: ${cleared}.`, 'success')
+            await reload().catch((failure: unknown) => setError(failure instanceof Error ? failure.message : 'Не удалось обновить связки.'))
+          }}
         />
       )}
       </>,

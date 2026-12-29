@@ -12,37 +12,28 @@ const normalizeHeader = (value: unknown) => String(value ?? '').trim().toLocaleL
 export function planKizLinkWrites(desired: KizLinkWrite[], current: KizLinkWrite[]) {
   const errors: string[] = []
   const seenBarcode = new Set<string>()
-  const seenGtin = new Set<string>()
   desired.forEach((row) => {
     if (seenBarcode.has(row.barcode)) errors.push(`Баркод ${row.barcode} указан дважды.`)
     seenBarcode.add(row.barcode)
-    if (seenGtin.has(row.gtin)) errors.push(`GTIN ${row.gtin} указан для двух баркодов.`)
-    seenGtin.add(row.gtin)
   })
   if (errors.length > 0) return { order: [] as KizLinkWrite[], errors }
 
   const active = new Map(current.map((row) => [row.barcode, row.gtin]))
-  const holder = new Map<string, string>()
-  active.forEach((gtin, barcode) => holder.set(gtin, barcode))
-  const left = desired.filter((row) => active.get(row.barcode) !== row.gtin)
-  const order: KizLinkWrite[] = []
-  while (left.length > 0) {
-    const readyIndex = left.findIndex((row) => {
-      const owner = holder.get(row.gtin)
-      return !owner || owner === row.barcode
-    })
-    if (readyIndex < 0) {
-      left.forEach((row) => errors.push(`GTIN ${row.gtin} уже связан с баркодом ${holder.get(row.gtin)}. Сначала снимите ту связку.`))
-      return { order: [], errors }
-    }
-    const [row] = left.splice(readyIndex, 1)
-    const previous = active.get(row.barcode)
-    if (previous) holder.delete(previous)
-    active.set(row.barcode, row.gtin)
-    holder.set(row.gtin, row.barcode)
-    order.push(row)
-  }
+  const order = desired.filter((row) => active.get(row.barcode) !== row.gtin)
   return { order, errors }
+}
+
+export function sharedGtinBarcodes(desired: KizLinkWrite[], current: KizLinkWrite[]) {
+  const next = new Map(current.map((row) => [row.barcode, row.gtin]))
+  desired.forEach((row) => next.set(row.barcode, row.gtin))
+  const byGtin = new Map<string, string[]>()
+  next.forEach((gtin, barcode) => byGtin.set(gtin, [...(byGtin.get(gtin) ?? []), barcode]))
+  const shared = new Map<string, string[]>()
+  desired.forEach((row) => {
+    const barcodes = byGtin.get(row.gtin) ?? []
+    if (barcodes.length > 1) shared.set(row.gtin, barcodes)
+  })
+  return shared
 }
 
 export async function downloadKizLinkTemplate() {

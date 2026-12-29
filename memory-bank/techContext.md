@@ -1,5 +1,16 @@
 # Tech Context
 
+## Несколько баркодов на один GTIN и очистка всех связок — 29.12.2026
+
+- `planKizLinkWrites` в `src/lib/kizLinkExcel.ts` проверяет только повтор баркода. `sharedGtinBarcodes` находит GTIN, у которых после записи будет несколько баркодов. Предупреждения: `src/components/kiz/KizLinkCard.tsx` и `src/components/kiz/KizLinkExcelDialog.tsx`.
+- Заказ: `KizOrderLine.key` в `src/components/kiz/KizOrderModal.tsx` равен `rowKey` размера или `direct`. `handleEmitLines` в `src/pages/KizPage.tsx` вызывает `emit` на каждую строку и возвращает ключи принятых строк.
+- `linkedBarcodes` в `src/services/labelTemplateService.ts` возвращает все активные баркоды GTIN.
+- `openKizCombinedPrint` в `src/pages/StickersPage.tsx` строит отдельную группу на каждый баркод с ключом `barcode:…`. Необязательный четвёртый аргумент `kizTemplate` включает режим своего шаблона «Печать КИЗ». `KizOperationPrint` проверяет число баркодов при загрузке шаблонов.
+- `barcodeTabs` в `src/components/stickers/StickerPrintSettingsModal.tsx` показывает вкладки и передаёт в печать и запоминание только активную группу.
+- Очистка: `src/components/kiz/KizLinkClearAllDialog.tsx`. `verifyCurrentUserPassword` проверяет пароль через `signInWithPassword` с почтой текущего пользователя. `clearAllKizBarcodeLinks` читает все активные связки магазина постранично и вызывает `clear_kiz_barcode_gtin_link` пачками по 10.
+- SQL: `supabase/patch_kiz_shared_gtin.sql`. Применён в production.
+- Код лежит только в локальном рабочем дереве. На `origin/main` его нет.
+
 ## Журнал изменений заявок, Excel связки КИЗ и красные предупреждения — 29.12.2026
 
 - Строки заявки читаются из `service_request_lines` через `hydrateRequestLines` в `src/services/requestService.ts`. Запись идёт через `write_request_lines` через 600 мс после законченной правки. Отправка идёт через `submit_request_from_lines`. Если новых таблиц или функций нет, работает прежний черновик.
