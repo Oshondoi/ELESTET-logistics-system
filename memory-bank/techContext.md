@@ -10,7 +10,7 @@
 - Excel связки: `src/lib/kizLinkExcel.ts` и `src/components/kiz/KizLinkExcelDialog.tsx`.
 - Цвета: `src/components/layout/Topbar.tsx` и `src/App.tsx`.
 - SQL: `supabase/patch_request_service_type_setting.sql`, `supabase/patch_request_realtime.sql`, `supabase/patch_request_change_journal.sql`, `supabase/patch_request_archive_product_journal.sql`. Все применены в production.
-- Код лежит только в локальном рабочем дереве. На `origin/main` его нет.
+- Код лежит на `origin/main` с `f7b761d`.
 
 ## Подтверждение заявки и капсула «Архив» — 25.12.2026
 
