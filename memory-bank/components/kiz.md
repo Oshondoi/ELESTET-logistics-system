@@ -4,7 +4,7 @@
 
 ## Несколько баркодов на один GTIN и очистка всех связок — 29.12.2026
 
-Код лежит только в локальном рабочем дереве. На `origin/main` его нет. SQL-патч `supabase/patch_kiz_shared_gtin.sql` уже применён в production.
+Код лежит на `origin/main` с `0edef51`. SQL-патч `supabase/patch_kiz_shared_gtin.sql` уже применён в production.
 
 ### Связка
 

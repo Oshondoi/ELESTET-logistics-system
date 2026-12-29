@@ -9,7 +9,7 @@
 - `barcodeTabs` в `src/components/stickers/StickerPrintSettingsModal.tsx` показывает вкладки и передаёт в печать и запоминание только активную группу.
 - Очистка: `src/components/kiz/KizLinkClearAllDialog.tsx`. `verifyCurrentUserPassword` проверяет пароль через `signInWithPassword` с почтой текущего пользователя. `clearAllKizBarcodeLinks` читает все активные связки магазина постранично и вызывает `clear_kiz_barcode_gtin_link` пачками по 10.
 - SQL: `supabase/patch_kiz_shared_gtin.sql`. Применён в production.
-- Код лежит только в локальном рабочем дереве. На `origin/main` его нет.
+- Код лежит на `origin/main` с `0edef51`.
 
 ## Журнал изменений заявок, Excel связки КИЗ и красные предупреждения — 29.12.2026
 
