@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { supabase } from '../lib/supabase'
 import { buildWmsLocationQrPdf, type WmsLocationQrLabel } from '../lib/wmsLocationQrPdf'
 import { showScanSuccess } from '../components/ui/ScanSuccessOverlay'
+import { WmsGeneralStockModal } from '../components/wms/WmsGeneralStockModal'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1509,6 +1510,7 @@ export function WmsPage({ accountId, canManage = true, canViewHistory = true, ca
   const autoOpenedAccountRef = useRef<string | null>(null)
   const [accountShortId, setAccountShortId] = useState<number | null>(null)
   const [operationsModal, setOperationsModal] = useState<'products' | 'search' | 'unaddressed' | 'history' | 'inventory' | null>(null)
+  const [generalStockOpen, setGeneralStockOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<WmsSearchResult[]>([])
   const [searchHasRun, setSearchHasRun] = useState(false)
@@ -2435,6 +2437,13 @@ export function WmsPage({ accountId, canManage = true, canViewHistory = true, ca
           onClose={handleCloseScan}
         />
       )}
+      {generalStockOpen && selectedWarehouseId && (
+        <WmsGeneralStockModal
+          warehouseId={selectedWarehouseId}
+          warehouseName={warehouses.find((warehouse) => warehouse.id === selectedWarehouseId)?.name ?? 'Склад'}
+          onClose={() => setGeneralStockOpen(false)}
+        />
+      )}
       {operationsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
           <div className="flex h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
@@ -2449,6 +2458,9 @@ export function WmsPage({ accountId, canManage = true, canViewHistory = true, ca
                     : (selectedWarehouse?.name ?? 'Склад')}
                 </p>
               </div>
+              {operationsModal === 'products' && selectedWarehouseId && (
+                <button type="button" onClick={() => setGeneralStockOpen(true)} className="elestet-btn ml-auto mr-4">Общий остаток</button>
+              )}
               <button type="button" onClick={closeOperations} className="cursor-pointer text-xl text-slate-400 hover:text-slate-700">×</button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-6">

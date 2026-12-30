@@ -431,6 +431,27 @@ input[type='date'].elestet-store-button {
   color: #1e293b;
 }
 
+select.elestet-store-button {
+  display: block;
+  height: 34px;
+  padding: 0 36px 0 12px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: #000;
+  text-overflow: ellipsis;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 7.5 10 12l4.5-4.5' fill='none' stroke='%2394a3b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px;
+}
+
+select.elestet-store-button:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
 .elestet-store-button.is-open {
   border-color: #3b82f6;
   box-shadow: 0 0 0 1px #3b82f6;

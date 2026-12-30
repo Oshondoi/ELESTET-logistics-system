@@ -13,6 +13,8 @@ import { findRememberedScannerSerialPort, rememberScannerSerialPort } from '../.
 import { showToast } from '../ui/Toast'
 import { showScanSuccess } from '../ui/ScanSuccessOverlay'
 import zxingReaderWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
+import { FbsFastPrintControls, FbsFastPrintDialogs, FbsFastPrintPairs, FbsFastPrintStatus, FbsModeSwitch, fbsRpc, useFbsFastPrint, type FastPair, type ScannerMode } from './FbsFastPrint'
+import { FbsMarkingArchive, FbsMarkingWorksPanel, useFbsMarkingWorks, type MarkingWork } from './FbsMarkingWorks'
 
 type ScanSession = {
   id: string
@@ -32,29 +34,12 @@ type ScanSession = {
   active_scanner_model: string | null
   scanner_test_status: ScannerTestStatus
   scanner_tested_at?: string | null
+  created_by?: string
+  released_at?: string | null
+  pending_fast_print?: boolean
 }
 
-type ScanPair = {
-  id: string
-  order_id: string
-  wb_qr: string
-  sgtin: string
-  status: 'draft' | 'sending' | 'sent' | 'error' | 'cancelled'
-  product_snapshot: {
-    nm_id?: number
-    chrt_id?: number
-    article?: string
-    barcode?: string
-    supply_id?: string
-    source_box_id?: string
-  }
-  error: string | null
-  created_at: string
-}
-
-type RecoverableScanSession = ScanSession & {
-  recoverable_pair_count: number
-}
+type ScanPair = FastPair
 
 type CatalogItem = {
   orderId: string
@@ -96,9 +81,15 @@ type OrderView = {
   productVendorCode?: string | null
   supplierStatus?: string
   wbSystemStatus?: string
+  warehouseId?: number
+  cargoType?: number | null
+  crossBorderType?: number | null
+  isB2b?: boolean | null
 }
 
 type Props = {
+  initialMode?: ScannerMode
+  warehouseNames?: Record<string, string>
   accountId: string
   storeId: string
   storeName: string
@@ -363,7 +354,9 @@ function pairErrorText(error: string, orderId: string): string {
   return message
 }
 
-export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onClose, onKizStatesUpdated }: Props) {
+const NO_WAREHOUSE_NAMES: Record<string, string> = {}
+
+export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onClose, onKizStatesUpdated, initialMode, warehouseNames = NO_WAREHOUSE_NAMES }: Props) {
   const stableDeviceId = useMemo(deviceId, [])
   const scannerSelectionVisible = useMemo(supportsUsbScannerSelection, [])
   const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>(readDeviceProfile)
@@ -376,7 +369,8 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
   const [catalogMissing, setCatalogMissing] = useState(0)
   const [activeBox, setActiveBox] = useState<ActiveBoxInfo | null>(null)
   const [selectingBox, setSelectingBox] = useState(false)
-  const [recoverableSessions, setRecoverableSessions] = useState<RecoverableScanSession[]>([])
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [sessionEpoch, setSessionEpoch] = useState(0)
   const [value, setValue] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -450,7 +444,23 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
     : ''
   const settingsScannerProfile = scannerModels.find((model) => model.id === scannerSettingsProfileId) ?? null
   const settingsScannerIsSelected = Boolean(settingsScannerProfile && settingsScannerProfile.displayName === deviceProfile.scannerModel)
+  const refreshRef = useRef<() => Promise<void>>(async () => undefined)
+  const refreshFast = useCallback(() => refreshRef.current(), [])
+  const fast = useFbsFastPrint({
+    storeId, storeName, deviceId: stableDeviceId, sessionId: session?.id ?? null,
+    sessionReady: deviceReady && (session?.status === 'active' || session?.status === 'partial'),
+    pendingOrderId: session?.pending_order_id ?? null, pendingFast: Boolean(session?.pending_fast_print),
+    initialMode, orders, warehouseNames, refresh: refreshFast, onOrdersChanged: onKizStatesUpdated,
+  })
+  const classicPending = Boolean((session?.pending_order_id || session?.pending_product_barcode) && !session?.pending_fast_print)
+  const fastMode = fast.mode === 'fast' && !classicPending
+  const fastKizRef = useRef(false)
+  fastKizRef.current = fastMode && fast.expectsKiz
+  const { works, reload: reloadWorks } = useFbsMarkingWorks(storeId, Boolean(session?.id))
+  const workLost = Boolean(session && (session.released_at || session.device_id !== stableDeviceId
+    || (fast.config?.user_id && session.created_by && session.created_by !== fast.config.user_id)))
   const childDialogOpen = deviceNameDialogOpen || scannerDialogOpen || Boolean(settingsScannerProfile) || Boolean(selectedPair)
+    || archiveOpen || fast.dialogOpen || fast.printing || workLost
 
   useEffect(() => {
     if (error) showToast(error, 'error')
@@ -510,39 +520,10 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
     setActiveBox((data as ActiveBoxInfo | null) ?? null)
   }, [stableDeviceId])
 
-  const loadRecoverableSessions = useCallback(async (currentSessionId: string) => {
-    if (!supabase) return
-    const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString()
-    const { data } = await (supabase as any)
-      .from('fbs_marking_sessions')
-      .select('*')
-      .eq('store_id', storeId)
-      .in('status', ['active', 'partial'])
-      .neq('id', currentSessionId)
-      .lt('last_seen_at', staleBefore)
-      .order('last_seen_at', { ascending: false })
-    const candidates = (data ?? []) as ScanSession[]
-    if (candidates.length === 0) {
-      setRecoverableSessions([])
-      return
-    }
-    const { data: pairRows, error: pairsError } = await (supabase as any)
-      .from('fbs_marking_pairs')
-      .select('session_id')
-      .in('session_id', candidates.map((candidate) => candidate.id))
-      .in('status', ['draft', 'error'])
-    const pairCounts = new Map<string, number>()
-    for (const row of (pairRows ?? []) as Array<{ session_id: string }>) {
-      pairCounts.set(row.session_id, (pairCounts.get(row.session_id) ?? 0) + 1)
-    }
-    setRecoverableSessions(candidates.flatMap((candidate) => {
-      const pairCount = pairCounts.get(candidate.id) ?? 0
-      const hasPendingScan = Boolean(candidate.pending_order_id || candidate.pending_product_barcode)
-      return hasPendingScan || (!pairsError && pairCount > 0)
-        ? [{ ...candidate, recoverable_pair_count: pairCount }]
-        : []
-    }))
-  }, [storeId])
+  refreshRef.current = async () => {
+    const current = sessionRef.current
+    if (current) await Promise.all([loadPairs(current.id), loadSession(current.id)])
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -586,7 +567,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
         setSession(nextSession)
         setCatalog((catalogResult.catalog ?? []) as CatalogItem[])
         setCatalogMissing(Number(catalogResult.missing ?? 0))
-        await Promise.all([loadPairs(nextSession.id), loadRecoverableSessions(nextSession.id), loadActiveBox(nextSession.id)])
+        await Promise.all([loadPairs(nextSession.id), loadActiveBox(nextSession.id)])
       } catch (loadError) {
         if (!cancelled) setError(`Не удалось открыть сканирование: ${errorText(loadError)}`)
       } finally {
@@ -594,7 +575,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
       }
     })()
     return () => { cancelled = true }
-  }, [accountId, loadActiveBox, loadPairs, loadRecoverableSessions, scannerSelectionVisible, stableDeviceId, storeId])
+  }, [accountId, loadActiveBox, loadPairs, scannerSelectionVisible, sessionEpoch, stableDeviceId, storeId])
 
   useEffect(() => {
     if (!supabase || !session?.id) return
@@ -803,11 +784,17 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
 
   const handleScan = async (rawValue?: string) => {
     if (!supabase || !session || busy || !deviceReady || session.status === 'completed') return
+    if (workLost || fast.printing || fast.dialogOpen || archiveOpen) return
     setError('')
     setNotice('')
     setBusy(true)
     try {
       const candidates = scanCandidates(rawValue ?? value)
+      if (fastMode) {
+        await fast.handleScan(rawValue ?? value, candidates)
+        setValue('')
+        return
+      }
       const isKnownOrderQr = candidates.some((candidate) => catalogByScan.has(candidate))
       const isActiveBoxQr = Boolean(activeBox && candidates.includes(cleanScan(activeBox.barcode, true)))
       const isKnownProductBarcode = candidates.some((candidate) => knownProductBarcodes.has(candidate))
@@ -944,7 +931,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
         }
         const validationError = kizValidationError(scannedKiz)
         if (validationError) throw new Error(validationError)
-        if (pairs.some((pair) => pair.sgtin === scannedKiz)) throw new Error('Этот КИЗ уже есть в текущей сессии')
+        if (pairs.some((pair) => pair.sgtin === scannedKiz && pair.status !== 'cancelled')) throw new Error('Этот КИЗ уже есть в текущей сессии')
         const { error: scanError } = await (supabase as any).rpc('scan_fbs_kiz', {
           p_session_id: session.id,
           p_device_id: stableDeviceId,
@@ -1282,7 +1269,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
     let handled = false
     let controls: { stop(): void } | null = null
     let scanTimer: number | null = null
-    const useRawKizDecoder = Boolean(sessionRef.current?.pending_order_id)
+    const useRawKizDecoder = Boolean(sessionRef.current?.pending_order_id) || fastKizRef.current
     setCameraError('')
     setCameraLoading(useRawKizDecoder)
     void (async () => {
@@ -1555,32 +1542,50 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
     }
   }
 
-  const recoverSession = async (source: RecoverableScanSession) => {
-    if (!supabase || !session || busy || !deviceReady || !window.confirm(`Забрать сохранённые пары с устройства ${source.device_name || source.device_id.slice(0, 6)}?`)) return
+  const runFast = async (task: () => Promise<void>) => {
+    if (busy) return
     setBusy(true)
     setError('')
+    setNotice('')
     try {
-      const { data, error: recoverError } = await (supabase as any).rpc('recover_fbs_marking_session', {
-        p_target_session_id: session.id,
-        p_source_session_id: source.id,
-        p_device_id: stableDeviceId,
-      })
-      if (recoverError) throw recoverError
-      await Promise.all([loadPairs(session.id), loadRecoverableSessions(session.id)])
-      setNotice(`Восстановлено пар: ${Number(data ?? 0)}`)
-    } catch (recoverError) {
-      setError(errorText(recoverError))
+      await task()
+    } catch (taskError) {
+      setError(errorText(taskError))
+      signal(false)
     } finally {
       setBusy(false)
     }
   }
 
-  const discardSession = async (source: RecoverableScanSession) => {
+  const takeWork = async (source: MarkingWork) => {
+    if (!session || busy || !deviceReady || !window.confirm(`Забрать работу (${source.user_name} · ${source.device_name})?`)) return
+    await runFast(async () => {
+      const taken = await fbsRpc<ScanSession>('take_fbs_marking_work', {
+        p_current_session_id: session.id, p_source_session_id: source.id, p_device_id: stableDeviceId,
+      })
+      setSession(taken)
+      await Promise.all([loadPairs(taken.id), loadActiveBox(taken.id), reloadWorks()])
+      setNotice('Работа передана на это устройство')
+    })
+  }
+
+  const releaseWork = async (sourceId: string) => {
+    if (!session || busy || !window.confirm('Освободить работу? Её сможет забрать любой сотрудник с правом сборки FBS.')) return
+    await runFast(async () => {
+      await fbsRpc('release_fbs_marking_work', { p_session_id: sourceId, p_device_id: stableDeviceId })
+      if (sourceId === session.id) {
+        setSession(null)
+        setPairs([])
+        setSessionEpoch((epoch) => epoch + 1)
+      }
+      await reloadWorks()
+      setNotice('Работа освобождена')
+    })
+  }
+
+  const discardSession = async (source: MarkingWork) => {
     if (!supabase || !session || busy || !deviceReady) return
-    const pendingText = source.pending_order_id || source.pending_product_barcode
-      ? ' Незавершённое текущее сканирование также будет сброшено.'
-      : ''
-    if (!window.confirm(`Удалить неотправленные пары: ${source.recoverable_pair_count}?${pendingText} Отменить это действие нельзя.`)) return
+    if (!window.confirm(`Удалить неотправленные пары: ${source.pending_count}? Отменить это действие нельзя.`)) return
     setBusy(true)
     setError('')
     try {
@@ -1590,7 +1595,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
         p_device_id: stableDeviceId,
       })
       if (discardError) throw discardError
-      await loadRecoverableSessions(session.id)
+      await reloadWorks()
       setNotice(`Удалено неотправленных пар: ${Number(data ?? 0)}`)
     } catch (discardError) {
       setError(errorText(discardError))
@@ -1735,7 +1740,9 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
   const boxScanMode = Boolean(boxEnabled && (!activeBox || selectingBox))
   const barcodeStep = Boolean(session?.barcode_scan_enabled && !session.pending_product_barcode && !session.pending_order_id && !boxScanMode)
   const totalSteps = 2 + (boxEnabled ? 1 : 0) + (session?.barcode_scan_enabled ? 1 : 0)
-  const currentStep = boxScanMode
+  const currentStep = fastMode
+    ? (fast.expectsKiz ? 2 : 1)
+    : boxScanMode
     ? 1
     : session?.pending_order_id
       ? totalSteps
@@ -1765,13 +1772,17 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     setCameraOpen(true)
   }
-  const scanSteps = [
+  const scanSteps = fastMode ? [
+    { key: 'barcode', label: 'Баркод товара' },
+    { key: 'kiz', label: 'КИЗ' },
+    { key: 'print', label: 'Печать' },
+  ] : [
     ...(boxEnabled ? [{ key: 'box', label: 'Короб' }] : []),
     ...(session?.barcode_scan_enabled ? [{ key: 'barcode', label: 'Баркод товара' }] : []),
     { key: 'wb', label: 'QR заказа WB' },
     { key: 'kiz', label: 'КИЗ' },
   ]
-  const allScanSteps = [
+  const allScanSteps = fastMode ? scanSteps.map((step) => ({ ...step, visible: true })) : [
     { key: 'box', label: 'Короб', visible: boxEnabled },
     { key: 'barcode', label: 'Баркод товара', visible: Boolean(session?.barcode_scan_enabled) },
     { key: 'wb', label: 'QR заказа WB', visible: true },
@@ -1794,6 +1805,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
           <div>
             <h2 className="text-lg font-bold text-slate-900 sm:text-xl">Сканирование КИЗ</h2>
             <p className="mt-1 text-xs text-slate-500">{storeName} · {session?.device_named ? session.device_name : 'имя устройства не задано'}</p>
+            <FbsModeSwitch fast={classicPending ? { ...fast, mode: 'classic' } : fast} disabled={loading || busy || fast.printing || Boolean(session?.pending_product_barcode && !session.pending_order_id)} />
           </div>
           <button type="button" onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-xl text-slate-500 hover:bg-slate-200">×</button>
         </header>
@@ -1803,6 +1815,13 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
             <div className="flex h-full items-center justify-center text-sm text-slate-500">Подготавливаем QR заказов…</div>
           ) : (
             <>
+              {workLost && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+                  <span>Эта работа освобождена или передана другому устройству.</span>
+                  <button type="button" onClick={() => { setSession(null); setPairs([]); setSessionEpoch((epoch) => epoch + 1) }}
+                    className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white">Начать новую работу</button>
+                </div>
+              )}
               <section className={`rounded-2xl border-2 p-3 text-center sm:rounded-3xl sm:p-6 ${session?.pending_order_id ? 'border-emerald-300 bg-emerald-50' : 'border-violet-300 bg-violet-50'}`}>
                 {!deviceReady && (
                   <div className="mx-auto mb-3 max-w-2xl rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 sm:mb-4 sm:text-sm">
@@ -1851,8 +1870,10 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                     })}
                   </div>
                 </div>
+                {fastMode && session?.status !== 'completed' && <div className="mb-2 sm:mb-3"><FbsFastPrintControls fast={fast} disabled={!deviceReady || busy || workLost} /></div>}
                 {session?.status !== 'completed' && (
                   <div className="mx-auto grid max-w-2xl grid-cols-2 gap-2 sm:gap-3">
+                    {!fastMode && <>
                     <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-violet-200 bg-white px-3 py-2 text-left sm:rounded-2xl sm:px-4 sm:py-3">
                       <span className="text-xs font-semibold text-slate-800 sm:text-sm">Короб</span>
                       <input
@@ -1875,6 +1896,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                       />
                       <span className="relative h-5 w-9 shrink-0 rounded-full bg-slate-200 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-violet-600 peer-checked:after:translate-x-4 peer-disabled:opacity-50" />
                     </label>
+                    </>}
                     {scannerSelectionVisible && (
                       <button
                           type="button"
@@ -1897,7 +1919,8 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                     )}
                   </div>
                 )}
-                {boxEnabled && activeBox && !boxScanMode && session?.status !== 'completed' && (
+                {fastMode && <FbsFastPrintStatus fast={fast} orders={ordersById} busy={busy || workLost} run={runFast} />}
+                {!fastMode && boxEnabled && activeBox && !boxScanMode && session?.status !== 'completed' && (
                   <div className="mx-auto mt-3 flex max-w-2xl items-center justify-between gap-3 rounded-2xl border border-violet-200 bg-white px-4 py-3 text-left">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold uppercase tracking-wide text-violet-600">Активный короб</div>
@@ -1907,10 +1930,10 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                     <button type="button" disabled={!deviceReady || busy || Boolean(session?.pending_order_id || session?.pending_product_barcode)} onClick={() => { setSelectingBox(true); setValue(''); window.requestAnimationFrame(() => inputRef.current?.focus()) }} className="shrink-0 rounded-xl border border-violet-200 px-3 py-2 text-xs font-semibold text-violet-700 hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-40">Сменить</button>
                   </div>
                 )}
-                {session?.pending_product_barcode && !session.pending_order_id && (
+                {!fastMode && session?.pending_product_barcode && !session.pending_order_id && (
                   <div className="mt-2 text-sm text-slate-600">Баркод товара: <b className="font-mono">{session.pending_product_barcode}</b></div>
                 )}
-                {session?.pending_order_id && (
+                {!fastMode && session?.pending_order_id && (
                   <div className="mt-2 text-sm text-slate-600">
                     Заказ № <b>{session.pending_order_id}</b>
                     {pendingOrder && <> · {pendingOrder.productName || 'Товар'}{pendingOrder.productSize ? ` · ${pendingOrder.productSize}` : ''}</>}
@@ -1922,10 +1945,10 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                       ref={inputRef}
                       value={value}
                       onChange={(event) => setValue(normalizeScannerKeyboardLayout(event.target.value))}
-                      disabled={!deviceReady || busy}
+                      disabled={!deviceReady || busy || fast.printing || workLost}
                       autoComplete="off"
                       spellCheck={false}
-                      placeholder={boxScanMode ? 'QR короба' : barcodeStep ? 'Баркод товара' : session?.pending_order_id ? 'КИЗ' : 'QR заказа WB'}
+                      placeholder={fastMode ? (fast.expectsKiz ? 'КИЗ' : 'Баркод товара') : boxScanMode ? 'QR короба' : barcodeStep ? 'Баркод товара' : session?.pending_order_id ? 'КИЗ' : 'QR заказа WB'}
                       className="h-12 min-w-0 rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100 disabled:opacity-60 sm:h-auto sm:rounded-2xl sm:px-5 sm:py-4 sm:text-base"
                     />
                     <button
@@ -1942,28 +1965,21 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                   </form>
                 )}
                 {(session?.pending_order_id || session?.pending_product_barcode) && session.status !== 'completed' && (
-                  <button type="button" onClick={() => void releasePending()} disabled={!deviceReady || busy} className="mt-3 text-xs font-medium text-slate-500 underline hover:text-red-600 disabled:opacity-40">Сбросить текущую пару</button>
+                  <button type="button" onClick={() => void releasePending()} disabled={!deviceReady || busy} className="mt-3 text-xs font-medium text-slate-500 underline hover:text-red-600 disabled:opacity-40">{fastMode ? 'Назад к баркоду' : 'Сбросить текущую пару'}</button>
                 )}
               </section>
 
-              {catalogMissing > 0 && <div className="mt-3 rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-700">WB не вернул QR для {catalogMissing} заказов. Остальные доступны для сканирования.</div>}
+              {!fastMode && catalogMissing > 0 && <div className="mt-3 rounded-xl bg-amber-50 px-4 py-2 text-xs text-amber-700">WB не вернул QR для {catalogMissing} заказов. Остальные доступны для сканирования.</div>}
 
-              {recoverableSessions.length > 0 && (
-                <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4">
-                  <div className="text-sm font-semibold text-amber-900">Есть прерванная работа на другом устройстве</div>
-                  <div className="mt-2 space-y-2">
-                    {recoverableSessions.map((source) => (
-                      <div key={source.id} className="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 text-xs text-slate-600">
-                        <span>{source.device_name || `Устройство ${source.device_id.slice(0, 6)}`} · сохранено пар: {source.recoverable_pair_count}</span>
-                        <div className="flex shrink-0 items-center gap-3">
-                          <button type="button" onClick={() => void recoverSession(source)} disabled={!deviceReady || busy} className="font-semibold text-violet-700 hover:underline disabled:opacity-40">Забрать работу</button>
-                          <button type="button" onClick={() => void discardSession(source)} disabled={!deviceReady || busy} className="font-semibold text-red-600 hover:underline disabled:opacity-40">Удалить</button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <FbsMarkingWorksPanel
+                works={works}
+                currentId={session?.id ?? null}
+                canRelease={Boolean(fast.config?.can_release)}
+                disabled={!deviceReady || busy || workLost}
+                onTake={(work) => void takeWork(work)}
+                onRelease={(work) => void releaseWork(work.id)}
+                onDiscard={(work) => void discardSession(work)}
+              />
 
               <div className="mt-3 grid grid-cols-4 gap-2 sm:mt-5 sm:gap-3">
                 {[['Ожидают', draftCount, 'text-violet-700'], ['Отправлено', sentCount, 'text-emerald-700'], ['Ошибки', errorCount, 'text-red-600'], ['Отменено', cancelledCount, 'text-red-700']].map(([label, count, color]) => (
@@ -1971,6 +1987,9 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                 ))}
               </div>
 
+              {fastMode ? (
+                <FbsFastPrintPairs fast={fast} pairs={pairs} orders={ordersById} busy={busy} disabled={!deviceReady || workLost} run={runFast} />
+              ) : (
               <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200 sm:mt-5">
                 <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50 px-4 py-3">
                   <span className="text-sm font-semibold text-slate-700">Отсканированные пары</span>
@@ -2027,6 +2046,7 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
                   </div>
                 )}
               </div>
+              )}
             </>
           )}
         </div>
@@ -2047,11 +2067,18 @@ export function FbsKizScannerModal({ accountId, storeId, storeName, orders, onCl
             {deviceReady && <span className="shrink-0 text-[10px] font-medium text-slate-400">Изменить</span>}
           </button>
           <div className="flex shrink-0 flex-wrap gap-2">
+            {session && !workLost && (session.status === 'active' || session.status === 'partial') && pairs.length > 0 && (
+              <button type="button" disabled={busy} onClick={() => void releaseWork(session.id)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-600 disabled:opacity-40">Освободить работу</button>
+            )}
+            <button type="button" disabled={busy} onClick={() => setArchiveOpen(true)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-600 disabled:opacity-40">Архив работ</button>
             <button type="button" disabled={!session || busy} onClick={() => void downloadHistory()} className="rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-600 disabled:opacity-40">Скачать историю</button>
             <button type="button" onClick={onClose} className={`h-12 rounded-xl border border-slate-200 px-3 text-sm font-medium text-slate-600 sm:h-auto sm:px-4 sm:py-2.5 ${session?.status === 'completed' ? 'col-span-2' : ''}`}>Закрыть</button>
             {session?.status !== 'completed' && <button type="button" onClick={() => void finish()} disabled={!deviceReady || busy || loading || pairs.length === 0} className="h-12 whitespace-nowrap rounded-xl bg-violet-600 px-3 text-sm font-semibold text-white disabled:opacity-40 sm:h-auto sm:px-5 sm:py-2.5">{pairs.length > 0 && pairs.every(pair => pair.status === 'sent' || pair.status === 'cancelled') ? 'Завершить сессию' : <><span className="sm:hidden">Отправить</span><span className="hidden sm:inline">Завершить и отправить в WB</span></>}</button>}
           </div>
         </footer>
+
+        {fastMode && <FbsFastPrintDialogs fast={fast} busy={busy} run={runFast} />}
+        {archiveOpen && <FbsMarkingArchive storeId={storeId} onClose={() => setArchiveOpen(false)} />}
 
         {deviceNameDialogOpen && (
           <div className="fixed inset-0 z-[130] flex h-[100dvh] items-end justify-center bg-slate-950/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" role="dialog" aria-modal="true" aria-label="Имя устройства" onClick={() => { if (!busy) setDeviceNameDialogOpen(false) }}>

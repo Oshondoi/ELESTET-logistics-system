@@ -63,8 +63,8 @@ const dataTables = [
 
 export function FbsGuidePage() {
   return (
-    <div className="h-full overflow-y-auto bg-slate-50">
-      <div className="mx-auto flex max-w-7xl flex-col gap-7 p-5 lg:p-7">
+    <div className="min-h-0 flex-1 overflow-y-auto bg-white">
+      <div className="elestet-inset flex flex-col gap-7 py-4">
         <section className="rounded-3xl border border-violet-200 bg-gradient-to-br from-violet-100 via-white to-blue-50 p-5 lg:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>

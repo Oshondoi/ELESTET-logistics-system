@@ -27,6 +27,7 @@ const PERMISSION_GROUPS: PermGroup[] = [
     subItems: [
       { key: 'wms_history', label: 'Просмотр истории склада' },
       { key: 'wms_inventory', label: 'Проведение инвентаризации' },
+      { key: 'wms_general_stock_manage', label: 'Изменение общего остатка склада' },
     ],
   },
   {
@@ -58,6 +59,7 @@ const PERMISSION_GROUPS: PermGroup[] = [
       { key: 'fbs_full_sync', label: 'Полная сверка с WB' },
       { key: 'fbs_dispatch', label: 'Передача поставки в доставку' },
       { key: 'fbs_stocks_manage', label: 'Изменение остатков на складах WB' },
+      { key: 'fbs_work_release', label: 'Освобождение чужой работы сканирования' },
     ],
   },
   {
@@ -467,7 +469,7 @@ export const RoleFormModal = ({
     setPermissions((prev) => {
       const next = { ...prev, [key]: value }
       const fbsKeys: Array<keyof RolePermissions> = [
-        'fbs_sync', 'fbs_full_sync', 'fbs_assembly', 'fbs_dispatch', 'fbs_stocks_manage',
+        'fbs_sync', 'fbs_full_sync', 'fbs_assembly', 'fbs_dispatch', 'fbs_stocks_manage', 'fbs_work_release',
       ]
       if (value && fbsKeys.includes(key)) next.fbs_view = true
       if (key === 'fbs_view' && !value) fbsKeys.forEach((fbsKey) => { next[fbsKey] = false })

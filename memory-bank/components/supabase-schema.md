@@ -1,5 +1,32 @@
 # Supabase Schema
 
+## Restored Russian text in production — 30.12.2026
+
+При прежней загрузке SQL русские тексты в production были испорчены. В большинстве мест каждая русская буква превратилась в `?`, кавычки «» — в символ замены U+FFFD, многоточие — в точку. В 15 функциях текст был прочитан в неверной кодировке (`РќРµС‚` вместо «Нет»). Исходные тексты взяты из SQL-файлов репозитория. Оба патча применены в production.
+
+- `supabase/patch_fix_shipped_status_encoding.sql`: статус `'????????'` заменён на `'Отгружен'` в 8 функциях: `count_fbs_supply_orders_missing_stock_reservation`, `fbs_marking_box_info`, `get_fbs_product_locations`, `get_fbs_stock_catalog_for_warehouse`, `receive_fbs_order_bound_stock`, `reserve_fbs_order_from_box`, `set_fbs_marking_active_box`, `guard_fulfillment_kiz_shipping`. Отгруженные поставки снова исключаются из остатка. `guard_fulfillment_kiz_shipping` снова запрещает отгрузку FBO с черновыми парами КИЗ.
+- `supabase/patch_fix_db_text_encoding.sql`: одной транзакцией восстановлены 218 строк в 81 функции. В основном это сообщения об ошибках, записи истории и уведомления. Меняются только строки текста внутри текущего определения функции.
+- Изменения, влияющие на работу: `add_partner_trip_line` по умолчанию ставит «Формируется» и «Не оплачено»; `create_fulfillment_kiz_draft` снова ищет артикул в данных Честного знака; `delete_fulfillment_kiz_pair` по умолчанию пишет «Удалена оператором».
+- `fbs_marking_sessions.device_name` по умолчанию «Устройство». Восстановлены описания колонок `fulfillment_boxes.wb_barcode`, `fulfillment_boxes.wb_external_barcode`, `fulfillment_supplies.destination_type`, `fulfillment_supplies.destination_wms_warehouse_id`.
+- Исправлены 28 сохранённых записей: `fbs_sync_jobs.error` (3), `fbs_fast_sync_runs.error` (4), `fbs_stock_allocations.return_note` (7), `fbs_stock_allocations.review_reason` (13), один снимок в `fbs_scanner_model_history.snapshot`.
+- После применения проверены функции, представления, политики, триггеры, ограничения, значения по умолчанию, описания и индексы: испорченных текстов не осталось.
+
+## FBS fast print and general stock — 30.12.2026
+
+Оба патча применены в production одной транзакцией. Сначала `patch_wms_general_stock.sql`, затем `patch_fbs_fast_print.sql`.
+
+- `supabase/patch_wms_general_stock.sql`: таблицы `wms_general_stock` (склад + баркод, `quantity >= 0`, realtime), `wms_general_stock_sources` (учтённый вклад каждой строки короба), `wms_general_stock_history`. Представление `wms_general_stock_box_view`. Триггеры `zz_wms_general_stock_*` на `fulfillment_box_items`, `fulfillment_boxes`, `fulfillment_supplies`, `fulfillment_batches`, `wms_cell_items`, `trip_lines`. Изменения строк короба внутри `reserve_fbs_order_from_box` и `receive_fbs_order_bound_stock` обновляют только `wms_general_stock_sources`. RPC: `wms_general_stock_can_manage`, `get_wms_general_stock`, `update_wms_general_stock`, `get_wms_general_stock_history`, `get_fbs_general_stock`.
+- `supabase/patch_fbs_fast_print.sql`: новые колонки `fbs_marking_sessions` (`last_activity_at`, `released_at`, `released_by`, `released_user_id`, `released_device_id`, `pending_fast_print`, `timezone`) и `fbs_marking_pairs` (`source`, `fast_print`, `local_only`, `replace_sgtin`, `printed_at`, `print_count`, `stock_warehouse_id`, `stock_warehouse_name`, `stock_barcode`, `stock_before`, `stock_after`, `device_name`).
+- Новые таблицы `fbs_wb_kiz_pairs` (КИЗ из кабинета WB, источник `wb`) и `fbs_scanner_settings` (настройки пользователя в jsonb). Колонка `fbs_outsource_access.general_stock_warehouse_id`.
+- RPC «Быстрой печати»: `scan_fbs_fast_print_barcode`, `get_fbs_fast_print_pending`, `find_fbs_fast_print_kiz`, `scan_fbs_fast_print_kiz`, `replace_fbs_fast_print_kiz`, `mark_fbs_fast_print_printed`.
+- RPC работ и архива: `get_fbs_marking_works`, `release_fbs_marking_work`, `take_fbs_marking_work`, `get_fbs_marking_all_pairs`, `get_fbs_marking_archive`, `get_fbs_marking_archive_work`, `set_fbs_marking_timezone`, `fbs_can_release_work`.
+- Настройки: `get_fbs_scanner_settings`, `save_fbs_scanner_settings`, `get_fbs_outsource_stock`, `save_fbs_outsource_stock`.
+- Только для сервиса: `record_fbs_wb_kiz_pairs`, `delete_fbs_fast_print_pair_service`.
+- Освобождённая работа получает `device_id = 'released:<id>'`, потому что `created_by` и `device_id` обязательны.
+- Триггеры: активность работы, имя устройства у пары, часовой пояс в истории, возврат остатка при удалении пары, освобождение КИЗа при отмене заказа.
+- Точечно изменены `reserve_fbs_marking_pair_stock`, `validate_fbs_marking_active_box`, `guard_named_fbs_marking_pair`, `scan_fbs_kiz`, `discard_fbs_marking_session`.
+- Общий остаток исключает отгруженные поставки по статусу `'Отгружен'`. Испорченный статус в старых функциях исправлен, см. раздел выше.
+
 ## Shared GTIN links — 29.12.2026
 
 - `supabase/patch_kiz_shared_gtin.sql`: удалён уникальный индекс `fulfillment_product_gtin_links_one_active_gtin`. Из `guard_kiz_barcode_gtin_link` и `set_kiz_barcode_gtin_link` убрана проверка, что GTIN уже связан с другим баркодом. Применён в production.

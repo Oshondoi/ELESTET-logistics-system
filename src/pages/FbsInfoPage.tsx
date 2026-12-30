@@ -59,8 +59,8 @@ function StatusList({ statuses, tone }: { statuses: StatusInfo[]; tone: 'violet'
 
 export function FbsInfoPage() {
   return (
-    <div className="h-full overflow-y-auto bg-slate-50">
-      <div className="mx-auto flex max-w-6xl flex-col gap-6 p-5 lg:p-7">
+    <div className="min-h-0 flex-1 overflow-y-auto bg-white">
+      <div className="elestet-inset flex flex-col gap-6 py-4">
         <section className="rounded-2xl border border-violet-100 bg-gradient-to-r from-violet-50 to-white p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>

@@ -104,6 +104,7 @@ export interface RolePermissions {
   wms_manage: boolean;
   wms_history: boolean;
   wms_inventory: boolean;
+  wms_general_stock_manage: boolean;
   // FBS заказы
   fbs_view: boolean;
   fbs_sync: boolean;
@@ -111,6 +112,7 @@ export interface RolePermissions {
   fbs_assembly: boolean;
   fbs_dispatch: boolean;
   fbs_stocks_manage: boolean;
+  fbs_work_release: boolean;
   // Администрирование
   roles_manage: boolean;
   members_manage: boolean;
@@ -157,12 +159,14 @@ export const DEFAULT_PERMISSIONS: RolePermissions = {
   wms_manage: false,
   wms_history: false,
   wms_inventory: false,
+  wms_general_stock_manage: false,
   fbs_view: false,
   fbs_sync: false,
   fbs_full_sync: false,
   fbs_assembly: false,
   fbs_dispatch: false,
   fbs_stocks_manage: false,
+  fbs_work_release: false,
   roles_manage: false,
   members_manage: false,
 };
@@ -208,12 +212,14 @@ export const FULL_PERMISSIONS: RolePermissions = {
   wms_manage: true,
   wms_history: true,
   wms_inventory: true,
+  wms_general_stock_manage: true,
   fbs_view: true,
   fbs_sync: true,
   fbs_full_sync: true,
   fbs_assembly: true,
   fbs_dispatch: true,
   fbs_stocks_manage: true,
+  fbs_work_release: true,
   roles_manage: true,
   members_manage: true,
 };

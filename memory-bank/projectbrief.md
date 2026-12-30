@@ -35,6 +35,7 @@ Build a clean, extensible SaaS-style operations panel for shipment tracking and 
 - WB supply is the parent unit for transfer to delivery.
 - Product variant identity prefers WB barcode/SKU; `nmId` alone is not unique across sizes.
 - Unknown size remains visibly unknown instead of being guessed.
+- С 30.12.2026 режим «Быстрая печать» сам выбирает самый старый свободный FBS-заказ по баркоду. Правила: `memory-bank/components/fbs-orders.md`.
 - При аппаратном сканировании КИЗ сервис обязан получить исходную GS1-последовательность без потери управляющих символов. Внутренний ASCII Group Separator — байт `0x1D`/символ `\u001d` — является частью КИЗ и сохраняется на своём месте до отправки в WB.
 - Для точной модели сканера, официально поддерживающей USB-COM, основной путь маркировки — COM через Web Serial с параметрами из её профиля. Клавиатурный USB-HID остаётся fallback только при отдельно подтверждённой для этой модели передаче GS.
 
@@ -53,6 +54,7 @@ Build a clean, extensible SaaS-style operations panel for shipment tracking and 
 - An occupied structure cannot be silently shrunk or deleted. Conflicting addresses and a third rack side are blocked by the database.
 - WMS addresses only existing fulfillment boxes. Free/occupied are derived; disabled is the only manual pallet-position state.
 - Warehouse operations include multi-location search, unaddressed queue, atomic supply placement, immutable movement history and integrated inventory.
+- С 30.12.2026 у склада есть отдельный общий остаток по баркоду. Правила: `memory-bank/components/wms.md`.
 - Logistics status `Отгружен` releases WMS addresses after explicit UI confirmation without deleting accepted boxes or their contents.
 
 ## Required Business Entities

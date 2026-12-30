@@ -289,6 +289,17 @@ async function cacheKizOrderStates(
     'resolution=merge-duplicates,return=minimal',
   )
   for (const row of rows) stateByOrderId.set(row.order_id, row)
+  const wbKizRows = orderIds.flatMap((orderId) => {
+    const sgtin = currentSgtins(metadataByOrderId.get(orderId))[0]
+    return sgtin ? [{ order_id: orderId, sgtin }] : []
+  })
+  if (wbKizRows.length > 0) {
+    try {
+      await sbRpc('record_fbs_wb_kiz_pairs', { p_account_id: accountId, p_store_id: storeId, p_rows: wbKizRows })
+    } catch (recordError) {
+      console.error(JSON.stringify({ scope: 'wb-fbs', event: 'wb_kiz_pairs_record_failed', store_id: storeId, error: String(recordError) }))
+    }
+  }
 }
 
 async function refreshKizOrderStatesFromWb(
@@ -620,7 +631,7 @@ function permissionForFbsAction(action: string, body: Record<string, unknown>): 
   if ([
     'create_supply', 'add_order_to_supply', 'delete_supply', 'get_supply_box_stickers', 'get_supply_qr',
     'get_scan_catalog', 'diagnose_scan_qr', 'get_kiz_order_states', 'submit_marking_session',
-    'get_sticker',
+    'get_sticker', 'prepare_fast_print_order', 'cancel_fast_print_pair',
   ].includes(action)) return 'fbs_assembly'
   return 'fbs_view'
 }
@@ -2395,6 +2406,24 @@ Deno.serve(async (req) => {
           const supplierStatus = String(status?.supplier_status ?? '')
           const wbStatus = String(status?.wb_system_status ?? '')
           if (!status) throw new Error(`Заказ №${orderId} отсутствует в синхронизированной базе ELESTET.`)
+          if (pair.fast_print === true && (isAssemblyCancelledStatus(supplierStatus, wbStatus)
+            || ['canceled_by_client', 'canceled_by_carrier'].includes(wbStatus) || supplierStatus === 'cancel_carrier')) {
+            await sbWrite('fbs_marking_pairs', 'PATCH', {
+              status: 'cancelled', error: 'Заказ отменён. КИЗ освобождён.', updated_at: new Date().toISOString(),
+            }, `id=eq.${encodeURIComponent(pairId)}`)
+            await sbRpc('fbs_append_marking_history', {
+              p_event_type: 'kiz_released_on_cancel',
+              p_context: { session_id: sessionId, pair_id: pairId, order_id: orderId, actor_user_id: userId,
+                event_data: { sgtin, previous_status: pair.status, supplier_status: supplierStatus, wb_status: wbStatus, wb_changed: false } },
+            })
+            continue
+          }
+          if (pair.local_only === true) {
+            await sbWrite('fbs_marking_pairs', 'PATCH', {
+              status: 'sent', error: null, sent_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+            }, `id=eq.${encodeURIComponent(pairId)}`)
+            continue
+          }
           if (isAssemblyCancelledStatus(supplierStatus, wbStatus)) {
             skippedCancelled += 1
             cancelledOrderIds.push(orderId)
@@ -2411,7 +2440,9 @@ Deno.serve(async (req) => {
             throw new Error(`КИЗ заказа №${orderId} нельзя отправить: статус продавца «${supplierStatus || 'не указан'}», статус WB «${wbStatus || 'не указан'}». WB принимает КИЗ только в статусе «На сборке».`)
           }
           const existingSgtins = currentSgtins(metaByOrder.get(orderId))
-          if (existingSgtins.length > 0 && !existingSgtins.includes(sgtin)) {
+          const replaceSgtin = typeof pair.replace_sgtin === 'string' ? pair.replace_sgtin : ''
+          const replacesOwn = replaceSgtin !== '' && existingSgtins.some((value) => value.replace(/\u001d/g, '') === replaceSgtin.replace(/\u001d/g, ''))
+          if (existingSgtins.length > 0 && !existingSgtins.includes(sgtin) && !replacesOwn) {
             throw new Error('В Wildberries у заказа уже указан другой КИЗ')
           }
           if (!existingSgtins.includes(sgtin)) {
@@ -2422,6 +2453,7 @@ Deno.serve(async (req) => {
           }
           await sbWrite('fbs_marking_pairs', 'PATCH', {
             status: 'sent', error: null, sent_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+            ...(replaceSgtin ? { replace_sgtin: null } : {}),
           }, `id=eq.${encodeURIComponent(pairId)}`)
           sent += 1
           sentOrderIds.push(orderId)
@@ -2494,6 +2526,62 @@ Deno.serve(async (req) => {
         }
         throw submissionError
       }
+    }
+
+    if (action === 'prepare_fast_print_order') {
+      const orderId = String(body.order_id ?? '')
+      if (!orderId) return err('order_id обязателен')
+      const metaResponse = await wbReadJson(apiKey, '/api/marketplace/v3/orders/meta', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: wbOrderIdsBody([orderId]),
+      })
+      const metadata = metadataOrders(metaResponse)
+      await cacheKizOrderStates(accountId, store_id, metadata, [orderId])
+      const meta = metadata.find((row) => metadataOrderId(row) === orderId)
+      const supports = metadataSupportsSgtin(meta)
+      const stickers = await fetchWbStickers(apiKey, [orderId], true)
+      await cacheWbStickerCatalog(accountId, store_id, stickers, supports)
+      const sticker = stickers.find((row) => String(row.orderId ?? '') === orderId)
+      return ok({ supports_sgtin: supports, has_kiz: metadataSgtinSent(meta), file: sticker?.file ?? null })
+    }
+
+    if (action === 'cancel_fast_print_pair') {
+      const pairId = String(body.pair_id ?? '')
+      const sessionId = String(body.session_id ?? '')
+      const deviceId = String(body.device_id ?? '')
+      if (!pairId || !sessionId || !deviceId) return err('pair_id, session_id и device_id обязательны')
+      const sessions = await sbGet('fbs_marking_sessions', `id=eq.${encodeURIComponent(sessionId)}&store_id=eq.${encodeURIComponent(store_id)}&select=*&limit=1`, true)
+      const current = sessions[0]
+      if (!current || current.created_by !== userId || current.device_id !== deviceId || current.released_at) {
+        return err('Работа этого устройства не найдена', 404)
+      }
+      const pairsFound = await sbGet('fbs_marking_pairs', `id=eq.${encodeURIComponent(pairId)}&store_id=eq.${encodeURIComponent(store_id)}&select=*&limit=1`, true)
+      const pair = pairsFound[0]
+      if (!pair || pair.status === 'cancelled') return err('Пара не найдена', 404)
+      if (pair.status === 'sending') return err('Пара сейчас отправляется', 409)
+      const ownerRows = await sbGet('fbs_marking_sessions', `id=eq.${encodeURIComponent(String(pair.session_id))}&select=id,status&limit=1`, true)
+      const owner = ownerRows[0]
+      const ownerStatus = String(owner?.status ?? '')
+      if (ownerStatus === 'submitting') return err('Работа сейчас отправляется', 409)
+      if (String(pair.session_id) !== sessionId && ['active', 'partial'].includes(ownerStatus)) {
+        return err('Пара находится в работе другого устройства', 409)
+      }
+      const orderId = String(pair.order_id)
+      const inWb = pair.local_only !== true && (pair.status === 'sent' || Boolean(pair.replace_sgtin))
+      if (inWb) {
+        const orderRows = await sbGet('fbs_orders', `store_id=eq.${encodeURIComponent(store_id)}&wb_order_id=eq.${encodeURIComponent(orderId)}&select=supplier_status,wb_system_status&limit=1`, true)
+        if (orderRows[0]?.supplier_status !== 'confirm' || orderRows[0]?.wb_system_status !== 'waiting') {
+          return err('Отменить отправленную пару можно, только пока заказ «На сборке»', 409)
+        }
+        const response = await fetch(`${WB_BASE}/api/v3/orders/${encodeURIComponent(orderId)}/meta?key=sgtin`, {
+          method: 'DELETE',
+          headers: { Authorization: apiKey },
+        })
+        if (!response.ok) return err(`WB не удалил КИЗ заказа №${orderId} (HTTP ${response.status})`, 409)
+      }
+      await sbRpc('delete_fbs_fast_print_pair_service', { p_pair_id: pairId, p_actor: userId, p_wb_cleared: inWb })
+      return ok({ success: true, wb_cleared: inWb })
     }
 
     if (action === 'get_sticker') {

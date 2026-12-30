@@ -246,31 +246,31 @@ export function FbsDispatchReport({
   }
 
   const periodControls = (
-    <div className="flex items-end gap-3">
-      <label className="flex h-9 items-center gap-2 text-xs font-semibold text-slate-600">
-        <span className="whitespace-nowrap">С</span>
+    <div className="elestet-row">
+      <label className="relative shrink-0">
+        <span className="elestet-store-label">С</span>
         <input
           type="date"
           value={periodFrom}
           max={periodTo}
           onChange={(event) => { setPeriodFrom(event.target.value); setSelectedPreset(null) }}
-          className="h-9 rounded-xl border border-slate-200 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-violet-400"
+          className="elestet-store-button"
         />
       </label>
-      <label className="flex h-9 items-center gap-2 text-xs font-semibold text-slate-600">
-        <span className="whitespace-nowrap">По</span>
+      <label className="relative shrink-0">
+        <span className="elestet-store-label">По</span>
         <input
           type="date"
           value={periodTo}
           min={periodFrom}
           max={localDateValue(new Date())}
           onChange={(event) => { setPeriodTo(event.target.value); setSelectedPreset(null) }}
-          className="h-9 rounded-xl border border-slate-200 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-violet-400"
+          className="elestet-store-button"
         />
       </label>
-      <div className={`flex h-9 items-center gap-2 ${presetMenuOpen ? 'relative z-30' : ''}`}>
-        <span className="whitespace-nowrap text-xs font-semibold text-slate-600">Период</span>
-        <div className="relative h-9 w-[132px]">
+      <div className={`relative shrink-0 ${presetMenuOpen ? 'z-30' : ''}`}>
+        <span className={`elestet-store-label z-40!${loading || !storeId ? ' is-disabled' : ''}`}>Период</span>
+        <div className="relative w-[132px]">
           {presetMenuOpen && (
             <button
               type="button"
@@ -283,24 +283,21 @@ export function FbsDispatchReport({
             type="button"
             disabled={loading || !storeId}
             onClick={() => setPresetMenuOpen((open) => !open)}
-            className="relative z-30 flex h-9 w-[132px] cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition hover:border-violet-300 disabled:cursor-wait disabled:opacity-50"
+            className={`elestet-store-button relative z-30${presetMenuOpen ? ' is-open' : ''}`}
           >
-            <span>{PERIOD_PRESETS.find((preset) => preset.key === selectedPreset)?.label ?? 'Выбрать'}</span>
-            <svg viewBox="0 0 24 24" className={`h-4 w-4 text-slate-400 transition-transform ${presetMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            <span className={`elestet-store-name${selectedPreset ? '' : ' is-empty'}`}>{PERIOD_PRESETS.find((preset) => preset.key === selectedPreset)?.label ?? 'Выбрать'}</span>
+            <svg viewBox="0 0 20 20" className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${presetMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M5.5 7.5 10 12l4.5-4.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </button>
           {presetMenuOpen && (
-            <div className="absolute right-0 top-full z-30 mt-2 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+            <div className="absolute left-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
               {PERIOD_PRESETS.map((preset) => (
                 <button
                   key={preset.key}
                   type="button"
                   onClick={() => applyPreset(preset.key)}
-                  className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition ${selectedPreset === preset.key
-                    ? 'bg-violet-50 text-violet-700'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}
+                  className={`block w-full px-3 py-1.5 text-left text-slate-800 ${selectedPreset === preset.key ? 'bg-slate-100' : 'hover:bg-slate-50'}`}
                 >
-                  {preset.label}
-                  {selectedPreset === preset.key && <span className="h-2 w-2 rounded-full bg-violet-500" />}
+                  <span className="elestet-store-option">{preset.label}</span>
                 </button>
               ))}
             </div>
@@ -311,20 +308,19 @@ export function FbsDispatchReport({
         type="button"
         disabled={loading || !storeId}
         onClick={applyPeriod}
-        className="relative flex h-9 w-[108px] shrink-0 cursor-pointer items-center justify-center rounded-xl bg-violet-600 px-4 text-xs font-semibold text-white transition hover:bg-violet-700 disabled:cursor-wait disabled:opacity-50"
+        className="elestet-btn elestet-btn-primary"
       >
-        {loading && <svg className="absolute left-2.5 h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="31" strokeDashoffset="10"/></svg>}
+        {loading && <svg className="animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="31" strokeDashoffset="10"/></svg>}
         <span>Показать</span>
       </button>
     </div>
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-50 p-5">
+    <div className="elestet-inset flex min-h-0 min-w-0 flex-1 flex-col pb-4">
       {periodControlsTarget && createPortal(periodControls, periodControlsTarget)}
       <div className="shrink-0 space-y-4 pb-4">
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="elestet-section-header">
             <FbsWarehouseSelect
               value={wbOfficeId}
               onChange={setWbOfficeId}
@@ -333,19 +329,19 @@ export function FbsDispatchReport({
                 ...wbDestinations.map((warehouse) => ({ value: warehouse.id, label: warehouse.name })),
               ]}
             />
-            <div className="flex-1" />
-            <div className="relative min-w-[260px] flex-1 xl:max-w-md">
-              <svg viewBox="0 0 24 24" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <div className="elestet-search min-w-[240px] flex-1 xl:max-w-md">
               <input
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Баркод, товар, артикул, размер..."
-                className="h-9 w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none transition focus:border-violet-400"
+                placeholder=" "
+                title="Баркод, товар, артикул, размер..."
+                aria-label="Поиск"
+                className="elestet-search-input"
               />
+              <span className="elestet-search-label">Поиск</span>
             </div>
           </div>
-        </section>
 
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
@@ -381,22 +377,22 @@ export function FbsDispatchReport({
             </div>
           ) : (
             <div className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
-              <table className="min-w-[920px] w-full text-xs">
-                <thead className="sticky top-0 z-10 bg-slate-50 text-left text-[10px] uppercase tracking-wider text-slate-400">
+              <table className="min-w-[920px] w-full text-center text-xs">
+                <thead className="sticky top-0 z-10 bg-slate-50 text-center text-[10px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th className="px-5 py-3 font-semibold">Товар</th>
+                    <th className="px-5 py-3 text-left font-semibold">Товар</th>
                     <th className="px-4 py-3 font-semibold">Баркод</th>
                     <th className="px-4 py-3 font-semibold">Артикулы</th>
                     <th className="px-4 py-3 font-semibold">Размер / цвет</th>
-                    <th className="px-4 py-3 text-right font-semibold">Передано</th>
-                    <th className="px-4 py-3 text-right font-semibold">Принято WB</th>
+                    <th className="px-4 py-3 font-semibold">Передано</th>
+                    <th className="px-4 py-3 font-semibold">Принято WB</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredRows.map((row) => {
                     return (
                       <tr key={row.product_barcode || `${row.nm_id}:${row.tech_size}`} className="border-t border-slate-100 transition hover:bg-slate-50/70">
-                        <td className="px-5 py-3">
+                        <td className="px-5 py-3 text-left">
                           <div className="flex min-w-[260px] items-center gap-3">
                             <PhotoThumb url={row.photo_url} className="h-11 w-11 shrink-0 rounded-lg" />
                             <div className="min-w-0">
@@ -425,13 +421,13 @@ export function FbsDispatchReport({
                           <div className="mt-1">Продавца: <span className="font-medium text-slate-800">{row.vendor_code || row.article || '—'}</span></div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap justify-center gap-1.5">
                             <span className="rounded-lg bg-blue-50 px-2 py-1 font-bold text-blue-700">{row.tech_size || '—'}</span>
                             <span className="rounded-lg bg-violet-50 px-2 py-1 font-semibold text-violet-700">{row.color || '—'}</span>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right text-lg font-extrabold text-violet-700">{row.dispatched_quantity.toLocaleString('ru-RU')}</td>
-                        <td className="px-4 py-3 text-right text-lg font-extrabold text-emerald-700">{row.accepted_quantity.toLocaleString('ru-RU')}</td>
+                        <td className="px-4 py-3 text-lg font-extrabold text-violet-700">{row.dispatched_quantity.toLocaleString('ru-RU')}</td>
+                        <td className="px-4 py-3 text-lg font-extrabold text-emerald-700">{row.accepted_quantity.toLocaleString('ru-RU')}</td>
                       </tr>
                     )
                   })}

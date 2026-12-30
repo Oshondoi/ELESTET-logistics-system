@@ -1,5 +1,27 @@
 # Tech Context
 
+## Восстановлены русские тексты в базе — 30.12.2026
+
+- `supabase/patch_fix_shipped_status_encoding.sql` и `supabase/patch_fix_db_text_encoding.sql` применены в production. Оба патча точечно заменяют испорченные строки в текущих определениях функций.
+- SQL с русским текстом нужно передавать в базу в UTF-8 и после применения проверять, что кириллица сохранилась.
+
+## Быстрая печать FBS и общий остаток склада — 30.12.2026
+
+- `src/components/fbs/FbsFastPrint.tsx`: хук `useFbsFastPrint`, переключатель режима, настройки, статус, список пар и окна режима. Печать идёт через скрытый iframe с PNG-стикером 58×40 мм.
+- `src/components/fbs/FbsMarkingWorks.tsx`: список работ, «Архив работ» и общие помощники архива.
+- `src/components/fbs/FbsKizScannerModal.tsx`: свойства `initialMode` и `warehouseNames`, маршрутизация скана в «Быструю печать», передача и освобождение работы.
+- `src/pages/FbsOrdersPage.tsx`: кнопка «Быстрая печать». `src/components/fbs/FbsStocksPanel.tsx`: «Источник остатка».
+- `src/components/wms/WmsGeneralStockModal.tsx`: общий остаток, каталог, Excel, массовый ввод, архив. Открывается из `src/pages/WmsPage.tsx`.
+- Права: `src/types/index.ts`, `src/components/roles/RoleFormModal.tsx`, `src/pages/RolesPage.tsx`.
+- `supabase/functions/wb-fbs/index.ts`: действия `prepare_fast_print_order` и `cancel_fast_print_pair`, запись КИЗов из кабинета WB, обработка `local_only`, `replace_sgtin` и отменённых пар в `submit_marking_session`. Развёрнута версия 71.
+- SQL: `supabase/patch_wms_general_stock.sql`, `supabase/patch_fbs_fast_print.sql`. Применены в production.
+- Интерфейс лежит локально.
+
+## Оформление страницы FBS — 29.12.2026
+
+- `src/pages/FbsOrdersPage.tsx`, `src/components/fbs/FbsStocksPanel.tsx`, `FbsDispatchReport.tsx`, `FbsWarehouseSelect.tsx`, `src/pages/FbsInfoPage.tsx`, `FbsGuidePage.tsx`, `src/App.tsx`, `src/styles.css`.
+- Изменения лежат локально.
+
 ## Несколько баркодов на один GTIN и очистка всех связок — 29.12.2026
 
 - `planKizLinkWrites` в `src/lib/kizLinkExcel.ts` проверяет только повтор баркода. `sharedGtinBarcodes` находит GTIN, у которых после записи будет несколько баркодов. Предупреждения: `src/components/kiz/KizLinkCard.tsx` и `src/components/kiz/KizLinkExcelDialog.tsx`.

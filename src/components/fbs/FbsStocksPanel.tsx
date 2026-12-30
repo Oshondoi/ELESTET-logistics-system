@@ -71,7 +71,12 @@ export function FbsStocksPanel({ accountId, storeId, warehouses, sourceWarehouse
   const sourceWarehouseStorageKey = `fbs_stock_source_warehouse_${accountId}_${storeId}`
   const [warehouseId, setWarehouseId] = useState<number>(0)
   const [sourceWarehouseId, setSourceWarehouseId] = useState('')
-  const [catalog, setCatalog] = useState<StockCatalogRow[]>([])
+  const [boxCatalog, setCatalog] = useState<StockCatalogRow[]>([])
+  const [stockSource, setStockSource] = useState<'boxes' | 'general'>('boxes')
+  const [generalStock, setGeneralStock] = useState<Record<number, number> | null>(null)
+  const catalog = useMemo(() => stockSource === 'general' && generalStock
+    ? boxCatalog.map((row) => ({ ...row, available_quantity: generalStock[row.chrt_id] ?? 0, unassigned_quantity: 0 }))
+    : boxCatalog, [boxCatalog, generalStock, stockSource])
   const [wbAmounts, setWbAmounts] = useState<Record<number, number>>({})
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   const [errorChrtIds, setErrorChrtIds] = useState<Set<number>>(new Set())
@@ -186,6 +191,31 @@ export function FbsStocksPanel({ accountId, storeId, warehouses, sourceWarehouse
     if (warehouseId) void loadStocks()
   }, [loadStocks, warehouseId])
 
+  useEffect(() => {
+    setGeneralStock(null)
+    if (stockSource !== 'general' || !supabase || !accountId || !storeId || !sourceWarehouseId) return
+    let cancelled = false
+    void (async () => {
+      const next: Record<number, number> = {}
+      for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await (supabase as any)
+          .rpc('get_fbs_general_stock', { p_account_id: accountId, p_store_id: storeId, p_wms_warehouse_id: sourceWarehouseId })
+          .order('chrt_id')
+          .range(from, from + PAGE_SIZE - 1)
+        if (error) throw error
+        const page = (data ?? []) as Array<{ chrt_id: number; quantity: number }>
+        for (const row of page) next[Number(row.chrt_id)] = Number(row.quantity) || 0
+        if (page.length < PAGE_SIZE) break
+      }
+      if (!cancelled) setGeneralStock(next)
+    })().catch((loadError) => {
+      if (cancelled) return
+      setStockSource('boxes')
+      setNotice({ kind: 'error', text: toUserMessage(loadError) })
+    })
+    return () => { cancelled = true }
+  }, [accountId, boxCatalog, sourceWarehouseId, stockSource, storeId])
+
   const changedRows = useMemo(() => catalog.flatMap((row) => {
     const draft = drafts[row.chrt_id]
     if (draft == null) return []
@@ -257,7 +287,9 @@ export function FbsStocksPanel({ accountId, storeId, warehouses, sourceWarehouse
     setDrafts(next)
     setErrorChrtIds(new Set())
     setFilter('changed')
-    setNotice({ kind: 'info', text: 'Количество товаров в коробах ELESTET только подставлено в форму. Для отправки в WB нажмите «Сохранить в WB».' })
+    setNotice({ kind: 'info', text: stockSource === 'general'
+      ? 'Общий остаток склада ELESTET только подставлен в форму. Для отправки в WB нажмите «Сохранить в WB».'
+      : 'Количество товаров в коробах ELESTET только подставлено в форму. Для отправки в WB нажмите «Сохранить в WB».' })
   }
 
   const saveChanges = async () => {
@@ -332,7 +364,7 @@ export function FbsStocksPanel({ accountId, storeId, warehouses, sourceWarehouse
   const selectedSourceWarehouse = sourceWarehouses.find((warehouse) => warehouse.id === sourceWarehouseId)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
+    <div className="elestet-inset flex min-h-0 min-w-0 flex-1 flex-col gap-3 pb-4">
       {warehouseControlsTarget && createPortal(
         <>
           <FbsWarehouseSelect
@@ -366,40 +398,52 @@ export function FbsStocksPanel({ accountId, storeId, warehouses, sourceWarehouse
         </>,
         warehouseControlsTarget,
       )}
-      <div className="flex flex-wrap items-end gap-2 border-b border-slate-200 bg-white px-5 py-3">
-        <div className="relative min-w-[240px] flex-1">
-          <svg viewBox="0 0 24 24" className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Товар, артикул, баркод, размер…" className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-violet-400" />
+      <div className="elestet-section-header shrink-0">
+        <div className="elestet-search w-52">
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder=" " title="Товар, артикул, баркод, размер…" aria-label="Поиск" className="elestet-search-input" />
+          <span className="elestet-search-label">Поиск</span>
         </div>
 
-        <select value={filter} onChange={(event) => setFilter(event.target.value as StockFilter)} className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400">
-          <option value="all">Все товары</option>
-          <option value="positive">Есть на WB ({wbSummary.positions})</option>
-          <option value="changed">Изменённые ({changedRows.length})</option>
-          <option value="difference">Расхождения с ELESTET</option>
-          <option value="zero">Нулевые на WB</option>
-          <option value="errors">Ошибки ({errorChrtIds.size})</option>
-        </select>
+        <div className="flex flex-wrap gap-2">
+          {([
+            { id: 'all', label: 'Все товары' },
+            { id: 'positive', label: `Есть на WB (${wbSummary.positions})` },
+            { id: 'changed', label: `Изменённые (${changedRows.length})` },
+            { id: 'difference', label: 'Расхождения с ELESTET' },
+            { id: 'zero', label: 'Нулевые на WB' },
+            { id: 'errors', label: `Ошибки (${errorChrtIds.size})` },
+          ] as Array<{ id: StockFilter; label: string }>).map((item) => (
+            <button key={item.id} type="button" onClick={() => setFilter(item.id)} className={filter === item.id ? 'elestet-btn elestet-btn-primary' : 'elestet-btn is-quiet'}>{item.label}</button>
+          ))}
+        </div>
 
-        <button type="button" onClick={() => void loadStocks()} disabled={loading || saving} className="flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50 disabled:opacity-50">
-          <svg viewBox="0 0 24 24" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>
+        <div className="elestet-row ml-auto">
+        <FbsWarehouseSelect
+          label="Источник остатка"
+          value={stockSource}
+          onChange={(value) => setStockSource(value === 'general' ? 'general' : 'boxes')}
+          options={[{ value: 'boxes', label: 'Сумма по коробам' }, { value: 'general', label: 'Общий остаток' }]}
+        />
+        <button type="button" onClick={() => void loadStocks()} disabled={loading || saving} className="elestet-btn">
+          <svg viewBox="0 0 24 24" className={loading ? 'animate-spin' : ''} fill="none" stroke="currentColor"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>
           Обновить из WB
         </button>
 
         {canManage && (
-          <button type="button" onClick={applyAvailableAmounts} disabled={loading || saving || !catalog.length || unassignedUnits > 0} title={unassignedUnits > 0 ? 'Сначала распределите старые партии без склада' : 'Только подставляет количество товаров в коробах, но не отправляет его автоматически'} className="h-9 rounded-xl border border-violet-200 bg-violet-50 px-3 text-sm font-medium text-violet-700 transition hover:bg-violet-100 disabled:opacity-40">
+          <button type="button" onClick={applyAvailableAmounts} disabled={loading || saving || !catalog.length || unassignedUnits > 0 || (stockSource === 'general' && !generalStock)} title={unassignedUnits > 0 ? 'Сначала распределите старые партии без склада' : 'Только подставляет количество товаров в коробах, но не отправляет его автоматически'} className="elestet-btn">
             Подставить из ELESTET
           </button>
         )}
 
         {canManage && (
-          <button type="button" onClick={() => setConfirmOpen(true)} disabled={loading || saving || !changedRows.length || invalidCount > 0} className="h-9 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-40">
+          <button type="button" onClick={() => setConfirmOpen(true)} disabled={loading || saving || !changedRows.length || invalidCount > 0} className="elestet-btn elestet-btn-primary">
             {saving ? 'Отправка…' : `Сохранить в WB${changedRows.length ? ` (${changedRows.length})` : ''}`}
           </button>
         )}
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-2 text-xs text-slate-500">
+      <div className="elestet-row shrink-0 justify-between text-xs text-slate-500">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span>Остаток WB задаётся абсолютным количеством для каждого размера товара.</span>
           {!loading && lastLoadedAt && (
@@ -412,28 +456,28 @@ export function FbsStocksPanel({ accountId, storeId, warehouses, sourceWarehouse
       </div>
 
       {notice && (
-        <div className={`mx-5 mt-3 flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${notice.kind === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : notice.kind === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
+        <div className={`flex shrink-0 items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${notice.kind === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : notice.kind === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
           <span>{notice.text}</span>
           <button type="button" onClick={() => setNotice(null)} className="shrink-0 text-current opacity-60 hover:opacity-100">×</button>
         </div>
       )}
 
-      {!canManage && <div className="mx-5 mt-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Доступен только просмотр. Для изменения нужно право «Управление остатками на складах WB».</div>}
+      {!canManage && <div className="shrink-0 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Доступен только просмотр. Для изменения нужно право «Управление остатками на складах WB».</div>}
 
-      <div className="min-h-0 flex-1 overflow-auto p-5">
+      <div className="min-h-0 flex-1 overflow-auto">
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <div className="max-h-[calc(100vh-17rem)] overflow-auto [scrollbar-gutter:stable]">
-            <table className="w-full min-w-[1220px] text-xs">
-              <thead className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 text-left text-[10px] uppercase tracking-[0.08em] text-slate-500">
+            <table className="w-full min-w-[1220px] text-center text-xs">
+              <thead className="sticky top-0 z-20 border-b border-slate-200 bg-slate-50 text-center text-[10px] uppercase tracking-[0.08em] text-slate-500">
                 <tr>
                   <th className="w-14 px-3 py-2.5" />
-                  <th className="px-3 py-2.5">Товар</th>
+                  <th className="px-3 py-2.5 text-left">Товар</th>
                   <th className="px-3 py-2.5">Артикулы</th>
                   <th className="px-3 py-2.5">Размер / цвет</th>
                   <th className="px-3 py-2.5">Баркод</th>
-                  <th className="px-3 py-2.5 text-right" title="Единицы, которые сейчас находятся в коробах выбранного склада ELESTET">В коробах</th>
-                  <th className="px-3 py-2.5 text-right" title="Единицы, физически взятые из коробов и привязанные к FBS-заказам">Привязано к заказам</th>
-                  <th className="px-3 py-2.5 text-right">Сейчас WB</th>
+                  <th className="px-3 py-2.5" title="Единицы, которые сейчас находятся в коробах выбранного склада ELESTET">{stockSource === 'general' ? 'Общий остаток' : 'В коробах'}</th>
+                  <th className="px-3 py-2.5" title="Единицы, физически взятые из коробов и привязанные к FBS-заказам">Привязано к заказам</th>
+                  <th className="px-3 py-2.5">Сейчас WB</th>
                   <th className="sticky right-0 z-30 min-w-[170px] border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-center shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.45)]">Новый остаток WB</th>
                 </tr>
               </thead>
@@ -452,20 +496,20 @@ export function FbsStocksPanel({ accountId, storeId, warehouses, sourceWarehouse
                   return (
                     <tr key={row.chrt_id} className={`${hasError ? 'bg-rose-50/50' : changed ? 'bg-violet-50/40' : ''} align-middle hover:bg-slate-50`}>
                       <td className="px-3 py-2"><PhotoThumb url={row.photo_url} className="h-9 w-9 rounded-lg" /></td>
-                      <td className="px-3 py-2"><div className="max-w-[300px] font-semibold text-slate-800">{row.product_name || 'Без названия'}</div><div className="mt-0.5 text-[11px] text-slate-400">{row.brand || '—'}</div></td>
+                      <td className="px-3 py-2 text-left"><div className="max-w-[300px] font-semibold text-slate-800">{row.product_name || 'Без названия'}</div><div className="mt-0.5 text-[11px] text-slate-400">{row.brand || '—'}</div></td>
                       <td className="px-3 py-2"><div className="font-mono text-blue-600">{row.nm_id}</div><div className="mt-0.5 text-slate-400">{row.vendor_code || '—'} · chrt {row.chrt_id}</div></td>
                       <td className="px-3 py-2 text-slate-600">{row.tech_size || '—'}{row.color ? ` / ${row.color}` : ''}</td>
                       <td className="px-3 py-2 font-mono text-slate-500">{row.barcode || '—'}</td>
-                      <td className="px-3 py-2 text-right">
+                      <td className="px-3 py-2">
                         <div className="font-semibold text-emerald-700">{row.available_quantity}</div>
                         {row.unassigned_quantity > 0 && <div className="mt-0.5 text-[10px] font-semibold text-amber-600">{row.unassigned_quantity} без склада</div>}
                       </td>
-                      <td className="px-3 py-2 text-right font-semibold text-violet-700">{reserve}</td>
-                      <td className="px-3 py-2 text-right text-base font-bold text-slate-800">{current}</td>
+                      <td className="px-3 py-2 font-semibold text-violet-700">{reserve}</td>
+                      <td className="px-3 py-2 text-base font-bold text-slate-800">{current}</td>
                       <td className={`sticky right-0 z-10 border-l px-3 py-2 shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.35)] ${hasError ? 'border-rose-200 bg-rose-50' : changed ? 'border-violet-200 bg-violet-50' : 'border-slate-100 bg-white'}`}>
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex items-center justify-center gap-2">
                           <button type="button" disabled={!canManage || saving} onClick={() => setDrafts((currentDrafts) => ({ ...currentDrafts, [row.chrt_id]: String(row.available_quantity) }))} title="Подставить количество в коробах ELESTET" className="h-8 rounded-lg border border-slate-200 px-2 text-[11px] text-slate-500 hover:bg-slate-50 disabled:opacity-40">={row.available_quantity}</button>
-                          <input type="text" inputMode="numeric" disabled={!canManage || saving} value={value} onChange={(event) => setDrafts((currentDrafts) => ({ ...currentDrafts, [row.chrt_id]: event.target.value.replace(/\s/g, '') }))} aria-label={`Новый остаток ${row.product_name}, размер ${row.tech_size}`} className={`h-9 w-24 rounded-xl border bg-white px-3 text-right text-sm font-semibold outline-none disabled:bg-slate-100 ${parsed == null ? 'border-rose-400 text-rose-700' : changed ? 'border-violet-400 text-violet-800 ring-2 ring-violet-100' : 'border-slate-200 text-slate-700'}`} />
+                          <input type="text" inputMode="numeric" disabled={!canManage || saving} value={value} onChange={(event) => setDrafts((currentDrafts) => ({ ...currentDrafts, [row.chrt_id]: event.target.value.replace(/\s/g, '') }))} aria-label={`Новый остаток ${row.product_name}, размер ${row.tech_size}`} className={`h-9 w-24 rounded-xl border bg-white px-3 text-center text-sm font-semibold outline-none disabled:bg-slate-100 ${parsed == null ? 'border-rose-400 text-rose-700' : changed ? 'border-violet-400 text-violet-800 ring-2 ring-violet-100' : 'border-slate-200 text-slate-700'}`} />
                         </div>
                       </td>
                     </tr>

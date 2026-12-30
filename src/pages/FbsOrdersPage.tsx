@@ -11,6 +11,7 @@ import { FbsKizScannerModal } from '../components/fbs/FbsKizScannerModal'
 import { FbsStocksPanel } from '../components/fbs/FbsStocksPanel'
 import { FbsDispatchReport } from '../components/fbs/FbsDispatchReport'
 import { FbsStoreSelect } from '../components/fbs/FbsStoreSelect'
+import { ChromeTabs } from '../components/ui/ChromeTabs'
 import { FbsWarehouseSelect } from '../components/fbs/FbsWarehouseSelect'
 import { showScanSuccess } from '../components/ui/ScanSuccessOverlay'
 import { showToast } from '../components/ui/Toast'
@@ -327,7 +328,7 @@ function FbsStockQuantityCell({ order }: { order: FbsOrder }) {
   const totals = productStockTotals(order.productLocations)
   const bound = totals.reserved + totals.awaiting
   return (
-    <div className="whitespace-nowrap text-right">
+    <div className="whitespace-nowrap text-center">
       <div className="font-semibold text-slate-900">{totals.available} в коробах</div>
       {totals.unassigned > 0 && <div className="mt-0.5 text-[11px] font-medium text-amber-600">{totals.unassigned} без FBS-склада</div>}
       {bound > 0 && <div className="mt-0.5 text-[11px] font-medium text-violet-600">{bound} привязано к заказам</div>}
@@ -338,7 +339,7 @@ function FbsStockQuantityCell({ order }: { order: FbsOrder }) {
 function OrderIdentityCell({ order }: { order: FbsOrder }) {
   const barcode = order.productBarcode
   return (
-    <div className="space-y-0.5 whitespace-nowrap">
+    <div className="mx-auto w-fit space-y-0.5 whitespace-nowrap text-left">
       <div className="flex items-baseline gap-1.5">
         <span className="w-12 shrink-0 text-[11px] text-slate-400">Заказ №</span>
         <span className="font-semibold text-slate-900">{order.id}</span>
@@ -400,7 +401,7 @@ function ProductLocationsCell({ order }: { order: FbsOrder }) {
       && ['reserved', 'awaiting_wb'].includes(order.stockAllocation.status)
     return (
     <div key={`${location.boxBarcode}-${location.productBarcode}`} className="min-w-0 py-0.5">
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 items-center justify-center gap-1.5">
         <div className={`truncate font-semibold ${location.isAddressed ? 'text-violet-700' : 'text-amber-500'}`} title={productLocationAddress(location) ?? 'Короб ещё не размещён в WMS'}>
           {productLocationAddress(location) ?? 'Без адреса'}
         </div>
@@ -1132,6 +1133,7 @@ export function FbsOrdersPage({ accountId }: Props) {
   const [syncingProducts, setSyncingProducts] = useState(false)
   const [productSyncNotice, setProductSyncNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [kizScannerOpen, setKizScannerOpen] = useState(false)
+  const [kizScannerFast, setKizScannerFast] = useState(false)
   const [boxSelectionOrder, setBoxSelectionOrder] = useState<FbsOrder | null>(null)
   const [boxSelectionMode, setBoxSelectionMode] = useState<'bind' | 'return'>('bind')
   const [boxSelectionBusy, setBoxSelectionBusy] = useState(false)
@@ -3266,46 +3268,26 @@ export function FbsOrdersPage({ accountId }: Props) {
   // ─── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden">
-      <div className="relative z-20 flex items-end gap-1 border-b border-slate-200 bg-white px-5 pt-2">
-        {([
-          { key: 'orders' as const, label: 'Заказы' },
-          { key: 'stocks' as const, label: 'Остатки FBS' },
-          { key: 'dispatches' as const, label: 'Отчёт' },
-        ]).map((section) => (
-          <button
-            key={section.key}
-            type="button"
-            onClick={() => {
-              setPageSection(section.key)
-              setSelected(new Set())
-              setSelectedSupplyIds(new Set())
-            }}
-            className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition ${pageSection === section.key ? 'border-violet-500 text-violet-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
-          >
-            {section.label}
-          </button>
-        ))}
-        <div className="ml-auto flex shrink-0 items-end gap-3 pb-2">
-          {pageSection === 'dispatches' && <div id="fbs-dispatch-period-controls" />}
-          <label className="flex items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-700">
-            <span className="whitespace-nowrap">Компания</span>
-            <select
-              value={selectedCompanyId}
-              onChange={(event) => handleCompanyChange(event.target.value)}
-              className="max-w-[260px] bg-transparent text-sm font-semibold text-slate-800 outline-none"
-            >
-              {workContexts.map((context) => (
-                <option key={context.company_id} value={context.company_id}>{context.company_name}</option>
-              ))}
-            </select>
-          </label>
-        </div>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
+      <div className="elestet-main-tabs shrink-0">
+        <ChromeTabs
+          tabs={[
+            { id: 'orders' as const, label: 'Заказы' },
+            { id: 'stocks' as const, label: 'Остатки FBS' },
+            { id: 'dispatches' as const, label: 'Отчёт' },
+          ]}
+          value={pageSection}
+          onChange={(section) => {
+            setPageSection(section)
+            setSelected(new Set())
+            setSelectedSupplyIds(new Set())
+          }}
+        />
       </div>
 
       {/* Toolbar */}
-      <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-white px-5 py-3">
-        <FbsStoreSelect value={selectedStoreId} stores={storesWithKey} onChange={handleStoreChange} disabled={!selectedContext} />
+      <div className="elestet-main-header">
+        <FbsStoreSelect value={selectedStoreId} stores={storesWithKey} onChange={handleStoreChange} disabled={!selectedContext} labelOnBorder />
         {pageSection === 'stocks' && <div id="fbs-stocks-warehouse-controls" className="contents" />}
 
         {pageSection === 'orders' && <>
@@ -3334,37 +3316,57 @@ export function FbsOrdersPage({ accountId }: Props) {
 
         <button type="button" onClick={() => void handleManualQuickSync()} disabled={quickSyncLoading || fastSyncV2Enabled === null || !selectedStoreId || !fbsPermissions.fbs_sync}
           title="Получить новые заказы и изменения активных заказов и поставок"
-          className="flex h-8 items-center gap-1.5 rounded-xl bg-violet-500 px-4 text-xs font-semibold text-white hover:bg-violet-600 disabled:opacity-50 transition">
+          className="elestet-btn elestet-btn-primary">
           {quickSyncLoading
-            ? <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="31" strokeDashoffset="10"/></svg>
-            : <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.5"/></svg>}
+            ? <svg className="animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="31" strokeDashoffset="10"/></svg>
+            : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.5"/></svg>}
           {quickSyncLoading ? 'Загрузка...' : 'Обновить'}
         </button>
 
         <button type="button" onClick={() => void handleFullSync()} disabled={fullSyncLoading || !selectedStoreId || !fbsPermissions.fbs_full_sync}
           title="Заново сверить с Wildberries всю доступную историю заказов, поставок и КИЗ"
-          className="flex h-8 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition hover:border-violet-200 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50">
+          className="elestet-btn">
           {fullSyncLoading ? 'Полная сверка...' : 'Полная сверка с WB'}
         </button>
 
         <button type="button" onClick={() => setKizScannerOpen(true)} disabled={!selectedStoreId || !fbsPermissions.fbs_assembly}
-          className="flex h-8 items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-4 text-xs font-semibold text-violet-700 transition hover:bg-violet-100 disabled:opacity-40">
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 5v4M3 5h4M21 5v4M21 5h-4M3 19v-4M3 19h4M21 19v-4M21 19h-4"/><path d="M7 12h10"/></svg>
+          className="elestet-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 5v4M3 5h4M21 5v4M21 5h-4M3 19v-4M3 19h4M21 19v-4M21 19h-4"/><path d="M7 12h10"/></svg>
           Сканировать КИЗ
+        </button>
+
+        <button type="button" onClick={() => { setKizScannerFast(true); setKizScannerOpen(true) }} disabled={!selectedStoreId || !fbsPermissions.fbs_assembly}
+          className="elestet-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Быстрая печать
         </button>
 
         {/* Массовые действия */}
         {fbsPermissions.fbs_assembly && selectedTab.length > 0 && activeTab === 'pending' && (
           <button type="button" onClick={() => void openAssembleModal(selectedTab.map((o) => o.id))}
-            className="h-8 rounded-xl bg-amber-500 px-4 text-xs font-semibold text-white hover:bg-amber-600 transition">
+            className="elestet-btn elestet-btn-primary">
             Взять в сборку ({selectedTab.length})
           </button>
         )}
         </>}
+
+        {pageSection === 'dispatches' && <div id="fbs-dispatch-period-controls" className="contents" />}
+        <label className="relative ml-auto w-56 shrink-0">
+          <span className="elestet-store-label">Компания</span>
+          <select
+            value={selectedCompanyId}
+            onChange={(event) => handleCompanyChange(event.target.value)}
+            className="elestet-store-button"
+          >
+            {workContexts.map((context) => (
+              <option key={context.company_id} value={context.company_id}>{context.company_name}</option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {!selectedStoreId ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-50 p-8 text-center">
+        <div className="elestet-inset flex min-h-0 flex-1 items-center justify-center py-4 text-center">
           <div className="max-w-sm rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
             <p className="text-sm font-semibold text-slate-800">
               {storesWithKey.length > 0 ? 'Выберите магазин' : 'Нет доступных магазинов FBS'}
@@ -3396,52 +3398,39 @@ export function FbsOrdersPage({ accountId }: Props) {
         />
       ) : <>
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-slate-200 bg-white px-5">
-        {tabs.map(({ key, label }) => {
-          // WB keeps all non-final complete orders inside "В доставке", but its
-          // tab badge counts only orders not received by Wildberries yet.
-          const count: number | null = key === 'delivering'
-            ? warehouseOrders.filter((order) => (
-              order.isInLatestSnapshot
-              && order.supplierStatus === 'complete'
-              && order.wbSystemStatus === 'waiting'
-            )).length
-            : key === 'completed'
-              ? completedOrders.length
-              : key === 'cancelled'
-                ? cancelledOrders.length
-                : key === 'archive'
-                  ? null
-                  : warehouseOrders.filter((order) => order.shipStatus === key).length
-          return (
-            <button key={key} type="button"
-              onClick={() => {
-                const newTab = key as TabKey
-                setActiveTab(newTab)
-                setSelected(new Set())
-                setSelectedSupplyIds(new Set())
-              }}
-              className={`flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
-                activeTab === key ? 'border-violet-500 text-violet-600' : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}>
-              {label}
-              {count !== null && count > 0 && (
-                <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                  key === 'pending' ? 'bg-blue-100 text-blue-600' :
-                  key === 'assembling' ? 'bg-amber-100 text-amber-600' :
-                  key === 'delivering' ? 'bg-violet-100 text-violet-600' :
-                  key === 'completed' ? 'bg-emerald-100 text-emerald-700' :
-                  key === 'cancelled' ? 'bg-red-100 text-red-600' :
-                  'bg-slate-200 text-slate-600'
-                }`}>{count}</span>
-              )}
-            </button>
-          )
-        })}
+      <div className="elestet-section-tabs shrink-0">
+        <ChromeTabs
+          tabs={tabs.map(({ key, label }) => {
+            // WB keeps all non-final complete orders inside "В доставке", but its
+            // tab badge counts only orders not received by Wildberries yet.
+            const count: number | null = key === 'delivering'
+              ? warehouseOrders.filter((order) => (
+                order.isInLatestSnapshot
+                && order.supplierStatus === 'complete'
+                && order.wbSystemStatus === 'waiting'
+              )).length
+              : key === 'completed'
+                ? completedOrders.length
+                : key === 'cancelled'
+                  ? cancelledOrders.length
+                  : key === 'archive'
+                    ? null
+                    : warehouseOrders.filter((order) => order.shipStatus === key).length
+            return { id: key, label: count !== null && count > 0 ? `${label} ${count}` : label }
+          })}
+          value={activeTab}
+          onChange={(key) => {
+            const newTab = key as TabKey
+            setActiveTab(newTab)
+            setSelected(new Set())
+            setSelectedSupplyIds(new Set())
+          }}
+        />
       </div>
 
+      <div className="elestet-inset flex min-h-0 min-w-0 flex-1 flex-col gap-3 py-4">
       {activeTab === 'completed' && (
-        <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-3">
+        <div className="elestet-section-header shrink-0">
           <button
             type="button"
             role="switch"
@@ -3451,9 +3440,9 @@ export function FbsOrdersPage({ accountId }: Props) {
               setSelected(new Set())
               setSelectedSupplyIds(new Set())
             }}
-            className="group flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-600 outline-none"
+            className="elestet-status group flex cursor-pointer items-center gap-2.5 text-slate-600 outline-none"
           >
-            <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 group-focus-visible:ring-2 group-focus-visible:ring-violet-300 group-focus-visible:ring-offset-2 ${groupCompletedBySupplies ? 'bg-violet-500' : 'bg-slate-300'}`}>
+            <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 group-focus-visible:ring-2 group-focus-visible:ring-blue-300 group-focus-visible:ring-offset-2 ${groupCompletedBySupplies ? 'bg-blue-600' : 'bg-slate-300'}`}>
               <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${groupCompletedBySupplies ? 'translate-x-4' : 'translate-x-0'}`} />
             </span>
             <span>Сгруппировать по поставкам</span>
@@ -3462,28 +3451,28 @@ export function FbsOrdersPage({ accountId }: Props) {
             type="button"
             disabled={completedOrders.length === 0}
             onClick={() => void downloadCompletedOrdersExcel(completedOrders)}
-            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600 transition hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+            className="elestet-btn ml-auto"
           >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" strokeLinecap="round" strokeLinejoin="round"/></svg>
             Выгрузить в Excel
           </button>
         </div>
       )}
 
       {error && (
-        <div className="mx-5 mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+        <div className="shrink-0 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
           <span className="font-semibold">Данные могут быть устаревшими.</span>{' '}{error}
         </div>
       )}
 
       {syncNotice && (
-        <div className="mx-5 mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-700">
+        <div className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-700">
           {syncNotice}
         </div>
       )}
 
       {ordersWithoutSize.length > 0 && (
-        <div className="mx-5 mt-3 flex items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+        <div className="flex shrink-0 items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
           <div>
             <span className="font-semibold">Не удалось определить размер у {ordersWithoutSize.length} заказов.</span>{' '}
             Данные товаров могут быть не синхронизированы.
@@ -3501,13 +3490,13 @@ export function FbsOrdersPage({ accountId }: Props) {
       )}
 
       {productSyncNotice && (
-        <div className={`mx-5 mt-2 rounded-xl px-4 py-2.5 text-xs ${productSyncNotice.kind === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
+        <div className={`shrink-0 rounded-xl px-4 py-2.5 text-xs ${productSyncNotice.kind === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
           {productSyncNotice.text}
         </div>
       )}
 
       {activeTab === 'archive' && (
-        <div className="flex-1 overflow-auto bg-slate-50 p-5 [scrollbar-gutter:stable]">
+        <div className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
           <div className="mx-auto max-w-6xl space-y-4">
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-4">
@@ -3572,15 +3561,15 @@ export function FbsOrdersPage({ accountId }: Props) {
                 <div className="px-5 py-12 text-center text-sm text-slate-400">Пока нет сформированных отчётов</div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-xs">
+                  <table className="w-full min-w-[760px] text-center text-xs">
                     <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
                       <tr>
-                        <th className="px-5 py-3 text-left font-semibold">Статус</th>
-                        <th className="px-5 py-3 text-left font-semibold">Период заказов</th>
-                        <th className="px-5 py-3 text-left font-semibold">Заказов</th>
-                        <th className="px-5 py-3 text-left font-semibold">Создан</th>
-                        <th className="px-5 py-3 text-left font-semibold">Хранение</th>
-                        <th className="sticky right-0 z-10 border-l border-slate-200 bg-slate-50 px-5 py-3 text-right font-semibold shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)]">Действия</th>
+                        <th className="px-5 py-3 font-semibold">Статус</th>
+                        <th className="px-5 py-3 font-semibold">Период заказов</th>
+                        <th className="px-5 py-3 font-semibold">Заказов</th>
+                        <th className="px-5 py-3 font-semibold">Создан</th>
+                        <th className="px-5 py-3 font-semibold">Хранение</th>
+                        <th className="sticky right-0 z-10 border-l border-slate-200 bg-slate-50 px-5 py-3 text-center font-semibold shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)]">Действия</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3594,7 +3583,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                             <td className="px-5 py-3 text-slate-500">{new Date(report.created_at).toLocaleString('ru-RU')}</td>
                             <td className="px-5 py-3 text-slate-500">Удалится через {daysLeft} дн.</td>
                             <td className="sticky right-0 z-[4] border-l border-slate-200 bg-white px-5 py-3 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)]">
-                              <div className="flex justify-end gap-2">
+                              <div className="flex justify-center gap-2">
                                 <button type="button" title="Скачать XLSX" onClick={() => void downloadArchiveReport(report)} className="flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 px-3 font-semibold text-slate-600 transition hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700">
                                   <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" strokeLinecap="round" strokeLinejoin="round"/></svg>
                                   XLSX
@@ -3617,7 +3606,7 @@ export function FbsOrdersPage({ accountId }: Props) {
       )}
 
       {!quickSyncLoading && !fullSyncLoading && activeTab !== 'archive' && tabOrders.length === 0 && !(activeTab === 'assembling' && showEmptyOpenSupplies && openSupplies.length > 0) && !error && (
-        <div className="flex h-full items-center justify-center text-sm text-slate-400">
+        <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-slate-400">
           {orders.length === 0 ? 'Загрузка...' : `Нет заказов в статусе "${tabs.find(t => t.key === activeTab)?.label}"`}
         </div>
       )}
@@ -3664,7 +3653,7 @@ export function FbsOrdersPage({ accountId }: Props) {
           <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
             <div className="h-full w-full overflow-auto overscroll-contain [scrollbar-gutter:stable]">
             <div
-              className="sticky top-0 z-10 grid min-w-[1160px] items-center gap-x-4 border-b border-slate-200 bg-white py-2.5 pl-4 pr-0 text-[11px] font-semibold text-slate-500"
+              className="sticky top-0 z-10 grid min-w-[1160px] items-center gap-x-4 border-b border-slate-200 bg-white py-2.5 pl-4 pr-0 text-center text-[11px] font-semibold text-slate-500"
               style={{ gridTemplateColumns: parentGridTemplateColumns }}
             >
               <span aria-hidden="true" />
@@ -3683,7 +3672,7 @@ export function FbsOrdersPage({ accountId }: Props) {
               <span>Время сканирования QR-кода</span>
               <span>Заказы</span>
               <span>Склад</span>
-              <span className="sticky right-0 z-20 flex h-full items-center justify-end border-l border-slate-200 bg-white px-2 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)]">Действия</span>
+              <span className="sticky right-0 z-20 flex h-full items-center justify-center border-l border-slate-200 bg-white px-2 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)]">Действия</span>
             </div>
             {supplyGroupEntries.map(([supplyId, group]) => {
               const { supply, orders: supplyOrders } = group
@@ -3724,7 +3713,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                 <div key={supplyId} className="border-b border-slate-200">
                   {/* Строка поставки (родитель) */}
                   <div
-                    className={`group grid min-h-[68px] min-w-[1160px] cursor-pointer items-center gap-x-4 py-3 pl-4 pr-0 transition-colors ${isParentSelected ? 'bg-violet-50' : 'bg-white hover:bg-slate-50'}`}
+                    className={`group grid min-h-[68px] min-w-[1160px] cursor-pointer items-center gap-x-4 py-3 pl-4 pr-0 text-center transition-colors ${isParentSelected ? 'bg-violet-50' : 'bg-white hover:bg-slate-50'}`}
                     style={{ gridTemplateColumns: parentGridTemplateColumns }}
                     onClick={toggle}
                   >
@@ -3753,7 +3742,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                         title={copiedSupplyId === supplyId ? 'QR-код поставки скопирован' : 'Скопировать QR-код поставки'}
                         aria-label={copiedSupplyId === supplyId ? `QR-код поставки ${supplyId} скопирован` : `Скопировать QR-код поставки ${supplyId}`}
                         onClick={(event) => { event.stopPropagation(); void copySupplyId(supplyId) }}
-                        className={`group inline-flex min-w-0 max-w-full cursor-copy items-center gap-1 rounded px-1 py-0.5 font-mono text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-blue-200 ${copiedSupplyId === supplyId ? 'bg-emerald-100 text-emerald-700' : 'text-slate-700 hover:bg-blue-50 hover:text-blue-600'}`}
+                        className={`group inline-flex min-w-0 max-w-full cursor-copy items-center justify-center gap-1 justify-self-center rounded px-1 py-0.5 font-mono text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-blue-200 ${copiedSupplyId === supplyId ? 'bg-emerald-100 text-emerald-700' : 'text-slate-700 hover:bg-blue-50 hover:text-blue-600'}`}
                       >
                         <span className="truncate">{supplyId}</span>
                         {copiedSupplyId === supplyId ? (
@@ -3778,7 +3767,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                       </div>
                     ) : <span className="text-xs text-slate-400">—</span>}
                     <div
-                      className={`sticky right-0 z-[5] flex min-h-[44px] items-center justify-end gap-2 border-l border-slate-200 px-2 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)] ${isParentSelected ? 'bg-violet-50' : 'bg-white group-hover:bg-slate-50'}`}
+                      className={`sticky right-0 z-[5] flex min-h-[44px] items-center justify-center gap-2 border-l border-slate-200 px-2 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)] ${isParentSelected ? 'bg-violet-50' : 'bg-white group-hover:bg-slate-50'}`}
                       onClick={(event) => event.stopPropagation()}
                     >
                       {!isCompletedGroupedTab && supplyId !== '__none__' && supplyOrders.length > 0 && (
@@ -3861,7 +3850,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                       {supplyOrders.length === 0 ? (
                         <div className="border-t border-slate-100 bg-slate-50/50 px-12 py-4 text-xs text-slate-400">В поставке пока нет заказов</div>
                       ) : <div className="border-t border-slate-100 bg-slate-50/50">
-                        <table className="w-full min-w-[1160px] text-xs">
+                        <table className="w-full min-w-[1160px] text-center text-xs">
                           <thead className="border-b border-slate-200 bg-slate-100/70 text-slate-500">
                             <tr>
                               <th className="w-8 px-3 py-2">
@@ -3875,14 +3864,14 @@ export function FbsOrdersPage({ accountId }: Props) {
                                   className="h-3.5 w-3.5 cursor-pointer rounded accent-violet-500"
                                 />
                               </th>
-                              <th className="px-4 py-2 text-left font-semibold">Заказ</th>
+                              <th className="px-4 py-2 font-semibold">Заказ</th>
                               <th className="px-4 py-2 text-left font-semibold">Товар</th>
-                              <th className="px-4 py-2 text-left font-semibold">Адрес товара</th>
-                              <th className="px-4 py-2 text-right font-semibold">Кол-во</th>
-                              <th className="px-4 py-2 text-left font-semibold">Время</th>
-                              <th className="px-4 py-2 text-left font-semibold">Склад FBS</th>
-                              {isDeliveringTab && <th className="px-4 py-2 text-left font-semibold">Статус WB</th>}
-                              <th className={`sticky right-0 z-10 border-l border-slate-200 bg-slate-100 px-4 py-2 text-left font-semibold shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)] ${isCompletedGroupedTab ? '' : 'w-px whitespace-nowrap'}`}>{isCompletedGroupedTab ? 'Статус' : 'Действия'}</th>
+                              <th className="px-4 py-2 font-semibold">Адрес товара</th>
+                              <th className="px-4 py-2 font-semibold">Кол-во</th>
+                              <th className="px-4 py-2 font-semibold">Время</th>
+                              <th className="px-4 py-2 font-semibold">Склад FBS</th>
+                              {isDeliveringTab && <th className="px-4 py-2 font-semibold">Статус WB</th>}
+                              <th className={`sticky right-0 z-10 border-l border-slate-200 bg-slate-100 px-4 py-2 text-center font-semibold shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)] ${isCompletedGroupedTab ? '' : 'w-px whitespace-nowrap'}`}>{isCompletedGroupedTab ? 'Статус' : 'Действия'}</th>
                             </tr>
                           </thead>
                         <tbody>
@@ -3904,7 +3893,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                                   <OrderIdentityCell order={order} />
                                 </td>
                                 <td className="px-4 py-2">
-                                  <div className="flex min-w-0 items-center gap-3">
+                                  <div className="flex min-w-0 items-center gap-3 text-left">
                                     <PhotoThumb url={order.photoUrl} className="h-10 w-10 shrink-0 rounded-lg" />
                                     <div className="min-w-0">
                                       <a
@@ -4109,7 +4098,7 @@ export function FbsOrdersPage({ accountId }: Props) {
       {tabOrders.length > 0 && activeTab !== 'assembling' && activeTab !== 'delivering' && !(activeTab === 'completed' && groupCompletedBySupplies) && (
         <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
           <div className="h-full w-full overflow-auto overscroll-contain [scrollbar-gutter:stable]">
-            <table className="w-full min-w-[1100px] text-xs">
+            <table className="w-full min-w-[1100px] text-center text-xs">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-white">
               <tr>
                 {activeTab !== 'completed' && activeTab !== 'cancelled' && (
@@ -4118,13 +4107,13 @@ export function FbsOrdersPage({ accountId }: Props) {
                       className="h-3.5 w-3.5 translate-x-[30px] rounded accent-violet-500 cursor-pointer" />
                   </th>
                 )}
-                <th className="px-4 py-3 text-left font-semibold text-slate-500">Заказ</th>
+                <th className="px-4 py-3 font-semibold text-slate-500">Заказ</th>
                 <th className="px-4 py-3 text-left font-semibold text-slate-500">Товар</th>
-                <th className="px-4 py-3 text-left font-semibold text-slate-500">Адрес товара</th>
-                <th className="px-4 py-3 text-right font-semibold text-slate-500">Кол-во</th>
-                <th className="px-4 py-3 text-left font-semibold text-slate-500">Склад FBS</th>
-                <th className="px-4 py-3 text-left font-semibold text-slate-500">Время</th>
-                <th className="sticky right-0 z-20 border-l border-slate-200 bg-white px-4 py-3 text-left font-semibold text-slate-500 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)]">{activeTab === 'completed' || activeTab === 'cancelled' ? 'Статус' : 'Действия'}</th>
+                <th className="px-4 py-3 font-semibold text-slate-500">Адрес товара</th>
+                <th className="px-4 py-3 font-semibold text-slate-500">Кол-во</th>
+                <th className="px-4 py-3 font-semibold text-slate-500">Склад FBS</th>
+                <th className="px-4 py-3 font-semibold text-slate-500">Время</th>
+                <th className="sticky right-0 z-20 border-l border-slate-200 bg-white px-4 py-3 text-center font-semibold text-slate-500 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)]">{activeTab === 'completed' || activeTab === 'cancelled' ? 'Статус' : 'Действия'}</th>
               </tr>
             </thead>
             <tbody>
@@ -4151,7 +4140,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                       <OrderIdentityCell order={order} />
                     </td>
                     <td className="px-4 py-2">
-                      <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex min-w-0 items-center gap-3 text-left">
                         <PhotoThumb url={order.photoUrl} className="h-12 w-12 shrink-0 rounded-lg" />
                         <div className="min-w-0">
                           <a
@@ -4180,7 +4169,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                     <td className="max-w-48 px-4 py-3">{renderWbWarehouseCell(order)}</td>
                     <td className={`px-4 py-3 whitespace-nowrap ${sla.cls}`}>{sla.text}</td>
                     <td className={`sticky right-0 z-[4] border-l border-slate-200 px-4 py-3 shadow-[-10px_0_18px_-16px_rgba(15,23,42,0.7)] ${orderCancelled ? 'bg-red-50' : isChecked ? 'bg-violet-50' : 'bg-white'}`}>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center justify-center gap-1.5">
                         {order.stockAllocation?.requiresReview && (
                           <span title={order.stockAllocation.reviewReason ?? undefined} className="whitespace-nowrap rounded-lg bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-700">
                             Проверить учёт
@@ -4195,7 +4184,7 @@ export function FbsOrdersPage({ accountId }: Props) {
                               <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="currentColor"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
                             </button>
                             {orderMenuId === order.id && (
-                              <div className="absolute right-0 top-8 z-50 w-52 rounded-2xl border border-slate-200 bg-white shadow-xl py-1" onClick={(e) => e.stopPropagation()}>
+                              <div className="absolute right-0 top-8 z-50 w-52 rounded-2xl border border-slate-200 bg-white text-left shadow-xl py-1" onClick={(e) => e.stopPropagation()}>
                                 <button type="button"
                                   onClick={() => { setOrderMenuId(null); void openAssembleModal([order.id], 'new') }}
                                   className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50">
@@ -4238,6 +4227,7 @@ export function FbsOrdersPage({ accountId }: Props) {
           </div>
         </div>
       )}
+      </div>
       {/* Клик вне меню — закрываем */}
       {orderMenuId !== null && (
         <div className="fixed inset-0 z-40" onClick={() => setOrderMenuId(null)} />
@@ -4500,8 +4490,10 @@ export function FbsOrdersPage({ accountId }: Props) {
           storeId={selectedStoreId}
           storeName={storesWithKey.find((store) => store.id === selectedStoreId)?.name ?? 'Магазин WB'}
           orders={orders}
+          initialMode={kizScannerFast ? 'fast' : undefined}
+          warehouseNames={Object.fromEntries(warehouseFilterOptions.map((warehouse) => [warehouse.id, `${warehouse.sellerName} — ${warehouse.officialName}`]))}
           onKizStatesUpdated={async () => { await readFromDb() }}
-          onClose={() => setKizScannerOpen(false)}
+          onClose={() => { setKizScannerOpen(false); setKizScannerFast(false) }}
         />
       )}
 

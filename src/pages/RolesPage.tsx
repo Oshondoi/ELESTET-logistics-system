@@ -35,6 +35,7 @@ const permLabels: Record<string, string> = {
   wms_manage: 'Склад (управление)',
   wms_history: 'История склада',
   wms_inventory: 'Инвентаризация склада',
+  wms_general_stock_manage: 'Общий остаток склада',
   shipments_view: 'Логистика (просмотр)',
   shipments_manage: 'Логистика (управление)',
   shipments_delete_any: 'Удаление поставок (любой статус)',
@@ -66,6 +67,7 @@ const permLabels: Record<string, string> = {
   fbs_assembly: 'FBS (сборка и КИЗ)',
   fbs_dispatch: 'FBS (передача)',
   fbs_stocks_manage: 'FBS (остатки WB)',
+  fbs_work_release: 'FBS (освобождение работы)',
   roles_manage: 'Управление ролями',
   members_manage: 'Управление участниками',
 }
@@ -262,6 +264,15 @@ export const RolesPage = ({
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [fbsAccessTarget, setFbsAccessTarget] = useState<OutsourcePartner | null>(null)
   const [fbsAccess, setFbsAccess] = useState<FbsOutsourceAccess | null>(null)
+  const [fbsStock, setFbsStock] = useState<{ warehouse_id: string | null; warehouses: Array<{ id: string; name: string }> } | null>(null)
+  useEffect(() => {
+    setFbsStock(null)
+    if (!fbsAccessTarget || !supabase) return
+    let cancelled = false
+    void (supabase as any).rpc('get_fbs_outsource_stock', { p_connection_id: fbsAccessTarget.connection_id })
+      .then(({ data }: { data: typeof fbsStock }) => { if (!cancelled && data) setFbsStock(data) })
+    return () => { cancelled = true }
+  }, [fbsAccessTarget])
   const [fbsAccessLoading, setFbsAccessLoading] = useState(false)
   const [fbsAccessSaving, setFbsAccessSaving] = useState(false)
   const [fbsAccessError, setFbsAccessError] = useState<string | null>(null)
@@ -379,6 +390,12 @@ export const RolesPage = ({
         fbsAccess.permissions,
         fbsAccess.enabled,
       )
+      if (fbsStock && supabase) {
+        const { error: stockError } = await (supabase as any).rpc('save_fbs_outsource_stock', {
+          p_connection_id: fbsAccessTarget.connection_id, p_warehouse_id: fbsStock.warehouse_id,
+        })
+        if (stockError) throw new Error(stockError.message)
+      }
       setFbsAccess(saved)
       setFbsAccessTarget(null)
     } catch (e) {
@@ -912,6 +929,19 @@ export const RolesPage = ({
                 ))}
               </div>
             </div>
+            {fbsStock && (
+              <label className="block">
+                <span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-400">Склад ELESTET для списания в «Быстрой печати»</span>
+                <select
+                  value={fbsStock.warehouse_id ?? ''}
+                  onChange={(event) => setFbsStock((current) => current ? { ...current, warehouse_id: event.target.value || null } : current)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"
+                >
+                  <option value="">Без учёта склада</option>
+                  {fbsStock.warehouses.map((warehouse) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}
+                </select>
+              </label>
+            )}
             {fbsAccess.enabled && fbsAccess.store_ids.length === 0 && (
               <p className="text-xs font-medium text-amber-600">Выберите хотя бы один магазин — без этого доступа не будет.</p>
             )}
