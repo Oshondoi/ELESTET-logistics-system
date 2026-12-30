@@ -15,12 +15,12 @@
 - Права: `src/types/index.ts`, `src/components/roles/RoleFormModal.tsx`, `src/pages/RolesPage.tsx`.
 - `supabase/functions/wb-fbs/index.ts`: действия `prepare_fast_print_order` и `cancel_fast_print_pair`, запись КИЗов из кабинета WB, обработка `local_only`, `replace_sgtin` и отменённых пар в `submit_marking_session`. Развёрнута версия 71.
 - SQL: `supabase/patch_wms_general_stock.sql`, `supabase/patch_fbs_fast_print.sql`. Применены в production.
-- Интерфейс лежит локально.
+- Интерфейс лежит на `origin/main` с `e352767`.
 
 ## Оформление страницы FBS — 29.12.2026
 
 - `src/pages/FbsOrdersPage.tsx`, `src/components/fbs/FbsStocksPanel.tsx`, `FbsDispatchReport.tsx`, `FbsWarehouseSelect.tsx`, `src/pages/FbsInfoPage.tsx`, `FbsGuidePage.tsx`, `src/App.tsx`, `src/styles.css`.
-- Изменения лежат локально.
+- Изменения лежат на `origin/main` с `e352767`.
 
 ## Несколько баркодов на один GTIN и очистка всех связок — 29.12.2026
 
