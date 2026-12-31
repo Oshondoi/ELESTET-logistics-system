@@ -1,5 +1,13 @@
 # Tech Context
 
+## ru.elestet.net — 31.12.2026
+
+- VDS hosting.kg: тариф VDS60, Ubuntu 22.04, адрес `195.38.164.247`. Вход SSH: пользователь `vdsuser`, порт `43816`. Пароль в банк не писать.
+- Поддомен `ru.elestet.net` указывает на этот VDS. На сервере отдельный сайт nginx, сертификат Let's Encrypt, файлы в `/var/www/ru.elestet.net`.
+- Сборка поддомена сделана с `VITE_SUPABASE_URL=https://ru.elestet.net/sb`. Nginx передаёт `/sb/` на `https://jzucxqakvgzpgtvagsnq.supabase.co/`, включая websocket.
+- Сайт курьера `elestet-courier` не менялся. SSH, пароль VDS и секреты в банк не писать.
+- Это отдельная сборка. Автодеплой Vercel на поддомен не действует. После каждого пуша новой версии сайта поддомен нужно собрать и выложить отдельно.
+
 ## Восстановлены русские тексты в базе — 30.12.2026
 
 - `supabase/patch_fix_shipped_status_encoding.sql` и `supabase/patch_fix_db_text_encoding.sql` применены в production. Оба патча точечно заменяют испорченные строки в текущих определениях функций.
@@ -327,7 +335,7 @@ SubscriptionPage
 
 ## Домен
 - Домен `elestet.net` зарегистрирован на **Namecheap**
-- DNS: `A @ → 76.76.21.21`, `CNAME www → cname.vercel-dns.com`
+- DNS на 31.12.2026: `A @ → 216.198.79.1`, `CNAME www → 4fdf6f473c727afc.vercel-dns-017.com`, `A ru → 195.38.164.247`. TXT почты не менялись.
 
 ## DB API Pattern (для скриптов)
 ```js
@@ -415,7 +423,7 @@ const https = require('https')
 ## Домен
 - Домен `elestet.net` зарегистрирован на **Namecheap**
 - DNS настраивается в Namecheap → Advanced DNS
-- Нужные записи: `A @ → 76.76.21.21`, `CNAME www → cname.vercel-dns.com`
+- Нужные записи: `A @ → 216.198.79.1`, `CNAME www → 4fdf6f473c727afc.vercel-dns-017.com`, `A ru → 195.38.164.247`
 - При падении сайта (ERR_CONNECTION_REFUSED) — сначала проверить Namecheap Advanced DNS + Vercel → Domains
 
 ## Future Technical Direction
